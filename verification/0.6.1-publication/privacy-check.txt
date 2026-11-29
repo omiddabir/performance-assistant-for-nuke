@@ -1,0 +1,6 @@
+Privacy scan: tracked tree (including verification), archive members, full commit metadata.
+Known author profile identifiers/home paths and GPU UUIDs from supplied diagnostics: PASS
+Personal email scan: PASS; metadata uses GitHub noreply only
+Recognizable GitHub token/private-key patterns: PASS
+Computer-name limitation: No author computer name is present in supplied diagnostics; exact-name matching cannot be verified.
+Synthetic privacy-test identities are intentional fixtures. No sensitive values printed.
