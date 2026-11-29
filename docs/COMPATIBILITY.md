@@ -1,6 +1,8 @@
-# 0.6.0-preview compatibility
+# 0.6.1-preview compatibility
 
-| Nuke version | Author testing |
+The author checks below concern earlier previews. **0.6.1 has not yet been tested inside Nuke.**
+
+| Nuke version | Author testing of earlier previews |
 | --- | --- |
 | 15.1 (Windows) | UI launches; settings save into Preferences |
 | 17.1 (Windows) | UI launches; settings save into Preferences |

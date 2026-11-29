@@ -1,0 +1,8 @@
+Archive: Nuke_Performance_Assistant_v0.6.1_preview.zip
+Files: 43
+Missing: 0
+Extra: 0
+Byte differences from source: 0
+ZIP CRC: pass
+Python 3.7 syntax: pass
+SHA256: b6a524d6ab4983d15d2ff49cdb548ef6e851460bf440497936ed236e5cad2693

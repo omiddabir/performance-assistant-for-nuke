@@ -1,0 +1,40 @@
+--- a/nuke_performance_assistant/ui.py
++++ b/nuke_performance_assistant/ui.py
+@@ -296,8 +296,10 @@
+         recommended = self.current_name in NAMES
+         self.recommended_status.setVisible(recommended)
+         if recommended:
+-            inputs, proposal, _ = self._recommendation(current, hw)
+-            target = dict(inputs, **proposal)
++            comparison_hw = dict(hw)
++            comparison_hw['disk'] = disk_info(self.control.cache_path())
++            proposal, _ = recommendations(comparison_hw, current, self.control.devices(), 'Recommended')
++            target = dict(current, **proposal)
+             matches = all(equivalent(value, target[key]) for key, value in current.items())
+             self.recommended_status.setText('Current settings match Recommended.' if matches else
+                 'Current settings differ from Recommended. Press Auto configure to review the changes.')
+--- a/tests/test_ui_qt.py
++++ b/tests/test_ui_qt.py
+@@ -423,3 +423,22 @@
+         panel.mode.setCurrentText('Manual')
+         self.assertTrue(panel.recommended_status.isHidden())
+         self.assertEqual(panel.recommended_status.text(), '')
++
++    def test_recommended_comparison_ignores_draft_gpu_and_folder(self):
++        from test_native15 import fixture
++        self.nuke.prefs = fixture()
++        with patch.object(self.ui, 'detect', return_value=self.panel.hardware), patch.object(self.ui, 'disk_info', return_value=self.panel.hardware['disk']):
++            panel = self.ui.AssistantPanel()
++            self.addCleanup(panel.deleteLater)
++            panel.fields['gpu'].addItem('Different draft GPU')
++            panel.fields['gpu'].setCurrentText('Different draft GPU')
++            panel.fields['cache_path'].setText('/draft-only')
++            native = panel.control.current()
++            draft = panel._values()
++            with patch.object(self.ui, 'recommendations', return_value=({}, {})) as recommend, patch.object(self.ui, 'disk_info', return_value={}) as disk:
++                panel._refresh_review()
++                self.assertEqual(recommend.call_args[0][1], native)
++                self.assertEqual(disk.call_args[0][0], panel.control.cache_path())
++            self.assertEqual(panel._values(), draft)
++            self.assertEqual(panel.control.current(), native)
++            self.assertEqual(panel.recommended_status.text(), 'Current settings match Recommended.')
