@@ -1,6 +1,9 @@
 """Explainable starting budgets, not measured optimal settings or Foundry presets."""
 import math
 from .specs import normalized, BY_KEY
+from .tuning import (FACTOR_THREADS, FACTOR_TEXTURE, FACTOR_RAM_CACHE, FACTOR_DISK,
+                     BLINK_BASELINE, PLAYBACK_PERCENT, PAINT_PERCENT,
+                     DISK_COMP_SHARE, HEADROOM_DEFAULT, HEADROOM_MAX)
 
 
 PROPOSAL_GROUPS = {
@@ -41,109 +44,90 @@ def gpu_vram(device, hardware):
     return None
 
 
-def recommendations(hw, current, devices, mode='Shared', locks=()):
-    """Capacity budgets, not a benchmark. Never equate cache size with compute speed.
+def recommendations(hw, current, devices, mode='Recommended', locks=(), headroom=None):
+    """Recalculate from capacities, keeping coupled peers in the same plan.
 
-    Comp focused exposes every logical CPU. Cache budgets subtract OS, non-cache
-    processing and timeline allowances. Unknown capacities preserve current values.
-    Frame Server count needs a measured per-worker peak, not CPU count alone.
+    Legacy mode names are accepted for callers, but all use the one Recommended
+    policy. Named custom presets are loaded by Presets, not this function.
+    RAM peers solve x=f*(pool-y), y=f*(pool-x) when both are mapped/editable.
+    Additional headroom scales this baseline down; it never enlarges another cache.
     """
+    from .limits import ram_budget, ceilings, disk_budget, check_limits, positive
     values, reasons = {}, {}
-    if mode == 'User preset':
+    if mode == 'User preset':  # Legacy external callers: never modify a custom draft.
         return values, reasons
-    focused = mode in ('Comp focused', 'Nuke focused')
+    headroom = hw.get('headroom_pct', HEADROOM_DEFAULT) if headroom is None else headroom
+    if isinstance(headroom, bool) or not isinstance(headroom, (int, float)) or not math.isfinite(headroom) or not 0 <= headroom <= HEADROOM_MAX:
+        raise ValueError('Leave free for other programs must be between 0 and 50 percent.')
+    scale = 1 - headroom / 100.
     def put(key, value, reason):
         if key in current and key not in locks:
             values[key], reasons[key] = value, reason
+    def down(value):
+        return math.floor(value * 100 + 1e-9) / 100.
+    def scaled(key, baseline):
+        spec = BY_KEY[key]
+        value = max(spec.low, min(spec.high, baseline * scale))
+        return math.floor(value) if spec.kind == 'int' else down(value)
     cpus = max(1, int(hw.get('logical_cpus') or 1))
-    threads = cpus if focused else max(1, cpus - max(1, math.ceil(cpus * .25)))
-    put('threads', threads, 'All logical CPUs.' if focused else 'Reserve 25% for other work.')
-    ram = hw.get('ram_gb')
-    if ram and math.isfinite(ram) and ram > 0:
-        os_reserve = max(4., ram * (.10 if focused else .30))
-        working = max(4., ram * (.10 if focused else .15))
-        # The timeline budget is independent, not a sub-cache of comp RAM.
-        timeline_pct = 3 if focused else 5
-        if 'timeline_pct' in current and 'timeline_pct' not in locks:
-            put('timeline_pct', timeline_pct, 'Separate timeline reserve.')
-        else:
-            timeline_pct = current.get('timeline_pct', 5)
-        cache_gb = max(0., ram - os_reserve - working - ram * timeline_pct / 100.)
-        pct = min(80, int(math.floor(100 * cache_gb / ram)))
-        if pct >= 1:
-            put('comp_pct', pct, 'RAM minus OS, processing and timeline reserves.')
-        else:
-            reasons['comp_pct'] = 'Unchanged: insufficient RAM after operating-system and processing reserves.'
-        # Overlapping sub-limits allow either activity to use the parent cache.
-        put('playback_pct', 90 if focused else 50, 'Shared parent comp cache; no extra RAM allocation.')
-        put('paint_pct', 90 if focused else 50, 'Shared parent comp cache; no extra RAM allocation.')
-        reasons['workers'] = 'Unchanged: per-worker RAM and VRAM cost require a representative render.'
+    put('threads', max(1, math.floor(FACTOR_THREADS * cpus * scale)),
+        'All available logical CPUs, reduced by your other-programs allowance.')
     selected = current.get('gpu')
     options = [d for d in devices if normalized(d) not in
                ('cpu', 'usecpu', 'nogpudevice', 'none', 'default', 'automatic', 'auto')]
     if selected not in options and len(options) == 1 and 'gpu' not in locks:
         selected = options[0]
         put('gpu', selected, 'Only explicit GPU available.')
-    vram = gpu_vram(selected, hw) if selected else None
-    if vram and math.isfinite(vram) and vram > 0:
-        # Quantize down; no artificial minimum exceeding a small GPU's capacity.
-        texture = int(min(4096 if focused else 2048, vram * 1024 * (.125 if focused else .0625)) // 128) * 128
-        if focused and selected == current.get('gpu'):
-            from .limits import ceilings
-            planned = dict(current, **values)
-            if 'blink_pct' in current and 'blink_pct' not in locks:
-                planned['blink_pct'] = 40
-            ceiling = ceilings(hw, planned)['texture_mb'][0]
-            texture = min(int(ceiling), max(texture, int(current.get('texture_mb', 0))))
-        if texture >= 1:
-            put('texture_mb', texture, 'Keep the larger of the current limit and the VRAM baseline, within the shared GPU budget.' if focused else 'Shared VRAM baseline.')
-        # Foundry prefers 40% in most cases; do not maximize this cache.
-        put('blink_pct', 40 if focused else 25, 'Foundry baseline; remaining VRAM is available for processing.')
-    free, total = (hw.get('disk', {}).get(k) for k in ('free_gb', 'total_gb'))
-    if free is not None and total is not None and all(math.isfinite(x) and x >= 0 for x in (free, total)):
-        reserve = max(20., total * .10)
-        budget = max(0., free - reserve) * (.80 if focused else .50)
-        # Joint budget: preserve locked cache limits when using legacy callers.
-        fixed = sum(current.get(k, 0) for k in ('disk_gb', 'paint_disk_gb') if k in locks)
-        remaining = max(0., budget - fixed)
-        keys = [k for k in ('disk_gb', 'paint_disk_gb') if k in current and k not in locks]
-        if remaining >= len(keys) and keys:
-            if len(keys) == 2 and remaining >= 4:
-                paint = max(1, int(remaining * .25))
-                put('paint_disk_gb', paint, '25% of joint cache allowance.')
-                put('disk_gb', int(remaining) - paint, 'Joint allowance after free-space reserve.')
-            elif len(keys) == 1:
-                put(keys[0], int(remaining), 'Remaining joint cache allowance.')
-    from .limits import ram_budget, ceilings, disk_budget, check_limits
     planned = dict(current, **values)
+    ram = hw.get('ram_gb')
     if 'workers' in current and 'workers' not in locks:
-        confirmed = hw.get('worker_ram_confirmed') is True
-        # Start with one; additional workers need a confirmed peak and leftover RAM.
         count = 1
-        if confirmed and ram and ram > 0:
+        if hw.get('worker_ram_confirmed') is True and positive(ram):
             gpu_active = normalized(selected or '') not in ('', 'cpu', 'usecpu', 'none')
-            desired = current['workers'] if focused and gpu_active and current.get('frame_server') else (1 if gpu_active else max(1, threads // 4))
+            desired = (current['workers'] if gpu_active and current.get('frame_server') else
+                       (1 if gpu_active else max(1, cpus // 4)))
             minimum = dict(planned, comp_pct=BY_KEY['comp_pct'].low, workers=1)
+            if 'timeline_pct' in current and 'timeline_pct' not in locks:
+                minimum['timeline_pct'] = BY_KEY['timeline_pct'].low
             count = max(1, min(desired, int(ceilings(hw, minimum)['workers'][0])))
         planned['workers'] = count
-        put('workers', count, 'One worker until a representative peak is confirmed.' if not confirmed else 'Shared RAM budget.')
+        put('workers', max(1, math.floor(count * scale)), 'One worker until a representative peak is confirmed.'
+            if hw.get('worker_ram_confirmed') is not True else 'Workers share the total RAM allowance.')
+    # Use baseline worker count here: lowering workers for headroom must not
+    # unintentionally raise the recommended comp/timeline values.
     ledger = ram_budget(hw, planned)
-    if ledger['known'] and 'comp_pct' in current and 'comp_pct' not in locks:
-        cap = ceilings(hw, planned)['comp_pct'][0]
-        if cap >= BY_KEY['comp_pct'].low:
-            put('comp_pct', min(planned['comp_pct'], math.floor(cap * 100) / 100), 'Shared RAM budget including all configured workers.')
-            planned.update(values)
-    # Never leave oversized current disk limits in an apparently successful Auto result.
+    if ledger['known']:
+        keys = [k for k in ('comp_pct', 'timeline_pct') if k in current and k not in locks]
+        pool = 100 * (ram - ledger['os_reserve'] - ledger['processing_reserve'] -
+                      ledger['worker_count'] * ledger['peak']) / ram
+        if len(keys) == 2:
+            baseline = FACTOR_RAM_CACHE * max(0, pool) / (1 + FACTOR_RAM_CACHE)
+            for key in keys:
+                put(key, scaled(key, baseline), '95% of the jointly computed RAM limit, reduced for other programs.')
+        elif keys:
+            key = keys[0]
+            cap = ceilings(hw, planned)[key][0]
+            put(key, scaled(key, FACTOR_RAM_CACHE * cap), '95% of the shared RAM limit, reduced for other programs.')
+    for key, share in (('playback_pct', PLAYBACK_PERCENT), ('paint_pct', PAINT_PERCENT)):
+        put(key, share, 'Overlapping share of comp cache; no additional RAM allocation.')
+    vram = gpu_vram(selected, hw) if selected else None
+    if positive(vram):
+        baseline = dict(planned, blink_disabled=False)
+        baseline.setdefault('blink_pct', BLINK_BASELINE)
+        if 'blink_pct' in current and 'blink_pct' not in locks:
+            baseline['blink_pct'] = BLINK_BASELINE
+            put('blink_pct', BLINK_BASELINE, '40% Blink baseline.')
+        cap = ceilings(hw, baseline)['texture_mb'][0]
+        put('texture_mb', scaled('texture_mb', FACTOR_TEXTURE * cap), 'Full texture limit at the baseline Blink share, reduced for other programs.')
     budget = disk_budget(hw)
     if budget is not None:
         keys = [k for k in ('disk_gb', 'paint_disk_gb') if k in current and k not in locks]
-        fixed = sum(planned.get(k, 0) for k in ('disk_gb', 'paint_disk_gb') if k not in keys)
-        remaining = max(0., budget-fixed)
-        if keys and remaining >= len(keys):
-            if sum(planned[k] for k in keys) > remaining:
-                for key in keys:
-                    put(key, math.floor(remaining / len(keys) * 100) / 100, 'Shared disk allowance after reserve.')
-        planned.update(values)
+        fixed = sum(current.get(k, 0) for k in ('disk_gb', 'paint_disk_gb') if k not in keys)
+        allowance = max(0, budget - fixed) * FACTOR_DISK
+        for key in keys:
+            share = (DISK_COMP_SHARE if key == 'disk_gb' else 1 - DISK_COMP_SHARE) if len(keys) == 2 else 1
+            put(key, scaled(key, allowance * share), '95% of the joint disk allowance, split 75/25 and reduced for other programs.')
+    planned = dict(current, **values)
     # Validate each independent group against current peers, never against a
     # failing group elsewhere. A rejected group is omitted, preserving its values.
     blocked = {}
@@ -177,7 +161,7 @@ def recommendations(hw, current, devices, mode='Shared', locks=()):
     return values, reasons
 
 
-def validate(values, current, hw, devices):
+def validate(values, current, hw, devices, restoring=False):
     errors, warnings = [], []
     merged = dict(current, **values)
     for key, value in values.items():
@@ -204,11 +188,17 @@ def validate(values, current, hw, devices):
         warnings.append('Combined comp/timeline cache budgets leave little system headroom.')
     if merged.get('comp_pct', 0) >= 80:
         warnings.append('Comp cache is not a total RAM cap; plugins and nodes allocate additional memory.')
+    available = hw.get('available_gb')
+    peak = hw.get('worker_ram_gb', 8.)
+    if isinstance(available, (int, float)) and math.isfinite(available) and available >= 0 and isinstance(peak, (int, float)) and math.isfinite(peak) and peak > 0:
+        needed = merged.get('workers', 0) * peak
+        if needed > available:
+            warnings.append('Only {:.2f} GB free right now. Workers may need {:.2f} GB. Close other programs before rendering.'.format(available, needed))
     free = hw.get('disk', {}).get('free_gb')
     if any(k in values for k in ('disk_gb', 'paint_disk_gb')):
         if free is None:
             errors.append('Cannot check free space for the selected cache directory.')
-        elif merged.get('disk_gb', 0) + merged.get('paint_disk_gb', 0) > free * 0.8:
+        elif merged.get('disk_gb', 0) + merged.get('paint_disk_gb', 0) > free * (1024 ** 3 / 1e9) * 0.8:
             warnings.append('Combined disk-cache limits exceed 80% of currently free space; existing cache occupancy is not measured.')
     vram = gpu_vram(merged.get('gpu', ''), hw)
     if any(k in values for k in ('texture_mb', 'blink_pct')):
@@ -219,4 +209,7 @@ def validate(values, current, hw, devices):
                 warnings.append('Combined GPU cache budgets leave little headroom for display and processing.')
         else:
             warnings.append('Dedicated VRAM is unknown for this device. GPU budgets require manual verification.')
+    if restoring:
+        warnings.extend(errors)
+        errors = []
     return errors, warnings

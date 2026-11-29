@@ -36,48 +36,59 @@ class QtPanelTests(unittest.TestCase):
         self.assertFalse(hasattr(self.panel, 'cpu_input'))
         self.assertIn('GiB', self.panel.hardware_labels['ram'].text())
     def test_edit_save_reopen_all_profiles_without_native_write(self):
-        for name, count in [('Shared', 7), ('Comp focused', 14), ('User preset', 5)]:
-            self.panel.mode.setCurrentText(name)
+        for name, count in [('Shot A', 7), ('Shot B', 14), ('Shot C', 5)]:
             self.panel.fields['threads'].setValue(count)
-            self.panel._save_preset()
+            with patch.object(self.ui.QtWidgets.QInputDialog, 'getText', return_value=(name, True)):
+                self.panel._new_preset()
         from nuke_performance_assistant.presets import Presets
         profiles = Presets(self.panel.control.store.folder)
-        self.assertEqual(profiles.profiles['Shared']['threads'], 7)
-        self.assertEqual(profiles.profiles['Comp focused']['threads'], 14)
-        self.assertEqual(profiles.profiles['User preset']['threads'], 5)
+        for name, count in [('Shot A', 7), ('Shot B', 14), ('Shot C', 5)]:
+            self.assertEqual(profiles.profiles[name]['threads'], count)
         self.assertFalse(self.panel.control.store.native.exists())
     def test_switch_retains_unsaved_drafts(self):
+        for name in ('Shot A', 'Shot B'):
+            self.panel.presets.save(name, {'threads': 8})
+            self.panel.mode.addItem(name)
+        self.panel.mode.setCurrentText('Shot A')
         self.panel.fields['threads'].setValue(7)
-        self.panel.mode.setCurrentText('Comp focused')
-        self.panel.mode.setCurrentText('Shared')
+        self.panel.mode.setCurrentText('Shot B')
+        self.panel.mode.setCurrentText('Shot A')
         self.assertEqual(self.panel.fields['threads'].value(), 7)
+        self.assertIn('Preset not saved.', self.panel.status.text())
     def test_deferred_apply_then_restore(self):
+        self.panel._auto()
         self.nuke.executing = lambda: True
         self.panel._apply()
         self.assertFalse(self.panel.control.store.native.exists())
         self.nuke.executing = lambda: False
         self.drain()
         self.assertTrue(self.panel.control.store.native.exists(), self.messages)
-        self.panel._restore(); self.drain()
+        with patch.object(self.ui.RestoreDialog, 'exec_', return_value=self.ui.QtWidgets.QDialog.Accepted), patch.object(self.ui, 'confirm_restore', return_value=True):
+            self.panel._restore(); self.drain()
         self.assertEqual(self.nuke.env['threads'], 16)
     def test_cancel_save_confirmation_no_changes(self):
+        self.panel._auto()
         self.nuke.ask = lambda s: False
         self.panel._apply(); self.drain()
         self.assertFalse(self.panel.control.store.native.exists())
         self.assertTrue(self.panel.isEnabled())
     def test_busy_execution_still_blocks_write(self):
+        self.panel._auto()
         self.nuke.executing = lambda: True
         self.panel._apply(); self.drain()
         self.assertFalse(self.panel.control.store.native.exists())
         self.assertIn('rendering', self.messages[-1])
     def test_double_apply_is_single_save(self):
+        self.panel._auto()
         with patch.object(self.panel.control, 'apply', wraps=self.panel.control.apply) as apply:
             self.panel._apply(); self.panel._apply(); self.drain()
             self.assertEqual(apply.call_count, 1)
     def test_user_auto_disabled_and_focused_full_threads(self):
-        self.panel.mode.setCurrentText('User preset')
+        self.panel.presets.save('Shot', self.panel._values())
+        self.panel.mode.addItem('Shot')
+        self.panel.mode.setCurrentText('Shot')
         self.assertFalse(self.panel.auto.isEnabled())
-        self.panel.mode.setCurrentText('Comp focused')
+        self.panel.mode.setCurrentText('Recommended')
         self.panel.fields['threads'].setValue(5)
         self.panel._auto()
         self.assertEqual(self.panel.fields['threads'].value(), 16)
@@ -96,7 +107,7 @@ class QtPanelTests(unittest.TestCase):
             self.panel._export()
         dialog.setAcceptMode.assert_called_once_with(cls.AcceptSave)
         dialog.setDefaultSuffix.assert_called_once_with('json')
-        self.assertEqual(json.loads(target.read_text())['tool'], '0.6.0-preview')
+        self.assertEqual(json.loads(target.read_text())['tool'], '0.6.1-preview')
         self.assertFalse(self.panel.control.store.native.exists())
 
     def test_diagnostic_cancel_does_not_write(self):
@@ -144,10 +155,11 @@ class QtPanelTests(unittest.TestCase):
         before = self.panel._values()
         with patch.object(self.nuke, 'ask', side_effect=AssertionError('No auto confirmation allowed')):
             self.panel._auto()
-        self.assertEqual(self.panel.fields['threads'].value(), 12)
+        self.assertEqual(self.panel.fields['threads'].value(), 16)
         self.assertFalse(self.panel.control.store.native.exists())
-        self.panel._undo_auto()
-        self.assertEqual(self.panel._values(), before)
+        self.assertFalse(hasattr(self.panel, 'undo_auto'))
+        self.panel.reject()
+        self.assertFalse(self.panel.control.store.native.exists())
 
     def test_noop_ok_closes_without_save_or_confirmation(self):
         self.panel._put(self.panel.control.current())
@@ -167,7 +179,7 @@ class QtPanelTests(unittest.TestCase):
         from nuke_performance_assistant.presets import Presets
         self.assertFalse(self.panel.worker_ram_confirmed)
         label=self.panel.max_labels['workers']
-        self.assertIn('unconfirmed estimate',label.text())
+        self.assertEqual(label.text(), 'Safe maximum for this computer: 1 (estimated, not measured)')
         self.assertNotIn('Budget max',label.text())
         self.panel._auto()
         self.assertFalse(self.panel.worker_ram_confirmed)
@@ -176,16 +188,21 @@ class QtPanelTests(unittest.TestCase):
         self.assertFalse(self.panel.worker_ram_confirmed)
         self.panel.worker_ram.setValue(9)
         self.assertTrue(self.panel.worker_ram_confirmed)
-        self.assertNotIn('unconfirmed',label.text())
-        self.panel._save_preset()
-        self.assertTrue(Presets(self.panel.control.store.folder).confirmed['Shared'])
+        self.assertNotIn('not measured',label.text())
+        with patch.object(self.ui.QtWidgets.QInputDialog, 'getText', return_value=('Measured', True)):
+            self.panel._save_preset()
+        self.assertTrue(Presets(self.panel.control.store.folder).confirmed['Measured'])
 
     def test_switch_cannot_confirm_default_or_borrow_another_profile(self):
+        for name in ('Shot A', 'Shot B'):
+            self.panel.presets.save(name, {'threads': 8})
+            self.panel.mode.addItem(name)
+        self.panel.mode.setCurrentText('Shot A')
         self.panel.worker_ram.setValue(10)
-        self.panel.mode.setCurrentText('Comp focused')
+        self.panel.mode.setCurrentText('Shot B')
         self.assertFalse(self.panel.worker_ram_confirmed)
         self.assertEqual(self.panel.worker_ram.value(),8)
-        self.panel.mode.setCurrentText('Shared')
+        self.panel.mode.setCurrentText('Shot A')
         self.assertTrue(self.panel.worker_ram_confirmed)
         self.assertEqual(self.panel.worker_ram.value(),10)
 
@@ -214,15 +231,15 @@ class QtPanelTests(unittest.TestCase):
         self.panel._put(dict(self.panel.control.current(),comp_pct=40))
         self.panel._apply(); self.drain()
         self.assertEqual(self.panel.control.current()['comp_pct'],40)
-        prompts=[]
-        self.nuke.ask=lambda text: prompts.append(text) or False
-        self.panel._restore(); self.drain()
-        self.assertEqual(self.panel.control.current()['comp_pct'],40)
-        self.assertIn('Combined RAM',prompts[-1])
-        self.assertIn('128.00',prompts[-1])
-        self.nuke.ask=lambda text: prompts.append(text) or True
-        self.panel._restore(); self.drain()
-        self.assertEqual(self.panel.control.current()['comp_pct'],90)
+        with patch.object(self.ui.RestoreDialog, 'exec_', return_value=self.ui.QtWidgets.QDialog.Accepted):
+            with patch.object(self.ui, 'confirm_restore', return_value=False) as confirm:
+                self.panel._restore(); self.drain()
+                self.assertEqual(self.panel.control.current()['comp_pct'],40)
+                warnings = confirm.call_args[0][3]
+                self.assertTrue(any('Combined RAM' in w and '128.00' in w for w in warnings))
+            with patch.object(self.ui, 'confirm_restore', return_value=True):
+                self.panel._restore(); self.drain()
+                self.assertEqual(self.panel.control.current()['comp_pct'],90)
 
     def test_auto_partial_block_status_keeps_good_fields(self):
         with patch.object(self.ui,'recommendations',return_value=({'threads':6},{'blocked_groups':{'disk':'Free some space or move the cache folder.'}})):
@@ -257,3 +274,171 @@ class QtPanelTests(unittest.TestCase):
                 self.assertNotIn('Render-Station',value)
                 self.assertFalse(re.search(r'(?:[A-Za-z]:[\\/]|/(?:home|Users|tmp|workspace)/)[^<>]+',value),value)
         walk(result)
+
+    def test_open_is_current_and_float_noise_is_not_edited(self):
+        self.assertEqual(self.panel._values(), self.panel.control.current())
+        self.assertFalse(self.panel.apply_button.isEnabled())
+        self.assertNotIn('Preset not saved.', self.panel.status.text())
+        self.nuke.prefs._knobs['cache'].setValue(68.69999694812911)
+        self.panel.control = self.ui.Controller(self.nuke)
+        self.panel._put(self.panel.control.current()); self.panel._remember_preset()
+        self.panel.fields['comp_pct'].setValue(68.7)
+        self.panel._edited('comp_pct')
+        self.assertEqual(self.panel.status.text(), 'No pending changes.')
+        self.nuke.prefs._knobs['cache'].setValue(68.1234)
+        with patch.object(self.ui, 'detect', return_value=dict(self.panel.hardware)) as detect:
+            other = self.ui.AssistantPanel(); self.addCleanup(other.deleteLater)
+        detect.assert_called_once()
+        self.assertFalse(other.apply_button.isEnabled())
+        self.assertEqual(other._values()['comp_pct'],68.1234)
+        self.assertIn('as of ',other.summary.text())
+
+    def test_native_and_preset_dirty_states_are_separate(self):
+        self.panel.fields['threads'].setValue(8)
+        self.assertIn('Changes not applied yet.', self.panel.status.text())
+        self.assertIn('Preset not saved.', self.panel.status.text())
+        with patch.object(self.ui.QtWidgets.QInputDialog,'getText',return_value=('My test',True)):
+            self.panel._save_preset()
+        self.assertNotIn('Recommended', self.panel.presets.profiles)
+        self.assertEqual(self.panel.current_name,'My test')
+        self.assertIn('Changes not applied yet.',self.panel.status.text())
+        self.assertNotIn('Preset not saved.',self.panel.status.text())
+        self.panel.fields['threads'].setValue(7)
+        self.panel._apply();self.drain()
+        self.assertNotIn('Changes not applied yet.',self.panel.status.text())
+        self.assertIn('Preset not saved.',self.panel.status.text())
+        self.panel._save_preset()
+        self.assertEqual(self.panel.status.text(),'No pending changes.')
+
+    def test_recommended_cannot_save_without_new_unique_name(self):
+        self.panel._auto()
+        before=self.panel._values()
+        with patch.object(self.ui.QtWidgets.QInputDialog,'getText',return_value=('',False)):
+            self.panel._save_preset()
+        self.assertEqual(self.panel.presets.names(),['Recommended'])
+        self.assertEqual(self.panel._values(),before)
+        with patch.object(self.ui.QtWidgets.QInputDialog,'getText',return_value=('Recommended',True)):
+            with self.assertRaises(ValueError): self.panel._save_preset()
+        self.assertFalse(self.panel.control.store.native.exists())
+
+    def test_recommended_recalculates_and_headroom_scales(self):
+        self.panel._auto(); first=self.panel._values()
+        self.panel.headroom.setValue(50)
+        self.assertLess(self.panel._values()['threads'],first['threads'])
+        self.assertLess(self.panel._values()['comp_pct'],first['comp_pct'])
+        self.panel.presets.save('Shot',{'threads':3});self.panel.mode.addItem('Shot')
+        self.panel.mode.setCurrentText('Shot')
+        self.panel.hardware['logical_cpus']=32
+        self.panel.mode.setCurrentText('Recommended')
+        self.assertEqual(self.panel._values()['threads'],16)  # 32 threads with 50% headroom
+        self.assertFalse(self.panel.rename_action.isEnabled())
+        self.assertFalse(self.panel.delete_action.isEnabled())
+
+    def test_allowed_range_does_not_silently_clamp_typed_values(self):
+        from test_native15 import fixture
+        self.nuke.prefs=fixture()
+        with patch.object(self.ui,'detect',return_value=dict(self.panel.hardware)):
+            other=self.ui.AssistantPanel();self.addCleanup(other.deleteLater)
+        for key,number in (('frame_timeout',121),('playback_pct',101),('paint_pct',-1)):
+            other.fields[key].setValue(number);other._refresh_review()
+            self.assertEqual(other.fields[key].value(),number)
+            self.assertIn('Allowed range',other.max_labels[key].text())
+            self.assertIn('not a hardware limit',other.max_labels[key].toolTip())
+            self.assertNotIn('Safe maximum',other.max_labels[key].text())
+        self.assertIn('Safe maximum for this computer',other.max_labels['texture_mb'].text())
+        errors,_=other.control.check(other._values(),other._hw())
+        self.assertTrue(errors)
+
+    def test_restore_dialog_selects_backup_and_does_not_write_until_confirmed(self):
+        self.panel._auto();self.panel._apply();self.drain()
+        before=self.panel.control.current()
+        dialog=self.ui.RestoreDialog(self.panel);self.addCleanup(dialog.deleteLater)
+        self.assertGreater(dialog.table.rowCount(),0)
+        self.assertRegex(dialog.choices.currentText(),r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$')
+        self.assertEqual(dialog.selected_values()['threads'],16)
+        dialog.reject()
+        self.assertEqual(self.panel.control.current(),before)
+        count=len(self.panel.control.store.setting_backups())
+        from PySide6 import QtCore
+        def cancel_confirm():
+            for widget in self.app.topLevelWidgets():
+                if widget.windowTitle()=='Confirm restore': widget.reject()
+        QtCore.QTimer.singleShot(0,cancel_confirm)
+        self.assertFalse(self.ui.confirm_restore(self.panel,before,dialog.selected_values(),['Review warning']))
+        self.assertEqual(len(self.panel.control.store.setting_backups()),count)
+
+    def test_open_migrates_and_keeps_selection_without_native_write(self):
+        import json
+        path=self.panel.control.store.folder/'presets.json';path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text(json.dumps({'schema':1,'selected':'Shared','presets':{'Shared':{'threads':5}}}))
+        with patch.object(self.ui,'detect',return_value=dict(self.panel.hardware)):
+            other=self.ui.AssistantPanel();self.addCleanup(other.deleteLater)
+        self.assertEqual(other.current_name,'My Shared (migrated)')
+        self.assertEqual(other.mode.itemText(0),'Recommended')
+        self.assertEqual(other._values(),other.control.current())
+        self.assertFalse(other.control.store.native.exists())
+
+    def test_frame_help_moved_to_tooltip(self):
+        page = self.panel.tabs.widget(4)
+        labels = page.findChildren(QtWidgets.QLabel)
+        caption = next(w for w in labels if w.text() == 'RAM per worker (GiB, estimate)')
+        self.assertEqual(caption.toolTip(), self.panel.worker_ram.toolTip())
+        self.assertIn('note its highest memory use in Task Manager', caption.toolTip())
+        self.assertFalse(any(('Unconfirmed estimate' in w.text() or 'Render a representative' in w.text()
+                              or 'Focus and export' in w.text()) for w in labels))
+        self.assertIn('Open Nuke Preferences…', [w.text() for w in page.findChildren(QtWidgets.QPushButton)])
+
+    def test_cache_note_tracks_disk_edit_drive_and_unknown(self):
+        from test_native15 import fixture
+        self.nuke.prefs = fixture()
+        def drive(path):
+            return {'total_gb': 1000., 'free_gb': 400.} if path == '/tmp' else {}
+        with patch.object(self.ui, 'detect', return_value=self.panel.hardware), patch.object(self.ui, 'disk_info', side_effect=drive):
+            panel = self.ui.AssistantPanel()
+            self.addCleanup(panel.deleteLater)
+            panel.fields['disk_gb'].setValue(12.35)
+            self.assertIn('Now: 12.35 + 100 = 112.35 of 322.12 GB.', panel.cache_note.text())
+            panel.fields['cache_path'].setText('/missing-drive')
+            self.assertNotIn('Now:', panel.cache_note.text())
+            self.assertNotIn('322.12', panel.cache_note.text())
+            self.assertIn('They overlap', panel.cache_note.text())
+
+    def test_recommended_status_compares_native_not_draft(self):
+        panel = self.panel
+        self.assertIn('differ from Recommended', panel.recommended_status.text())
+        panel._auto()
+        self.assertIn('differ from Recommended', panel.recommended_status.text())
+        proposed = panel._values()
+        self.nuke.prefs._knobs['cache'].setValue(proposed['comp_pct'] + .000001)
+        panel.fields['threads'].setValue(2)
+        draft = panel._values()
+        native = panel.control.current()
+        panel._refresh_review()
+        self.assertEqual(panel.recommended_status.text(), 'Current settings match Recommended.')
+        self.assertEqual(panel._values(), draft)
+        self.assertEqual(panel.control.current(), native)
+        self.assertFalse(panel.control.store.native.exists())
+        panel.presets.save('Manual', {'threads': 2})
+        panel.mode.addItem('Manual')
+        panel.mode.setCurrentText('Manual')
+        self.assertTrue(panel.recommended_status.isHidden())
+        self.assertEqual(panel.recommended_status.text(), '')
+
+    def test_recommended_comparison_ignores_draft_gpu_and_folder(self):
+        from test_native15 import fixture
+        self.nuke.prefs = fixture()
+        with patch.object(self.ui, 'detect', return_value=self.panel.hardware), patch.object(self.ui, 'disk_info', return_value=self.panel.hardware['disk']):
+            panel = self.ui.AssistantPanel()
+            self.addCleanup(panel.deleteLater)
+            panel.fields['gpu'].addItem('Different draft GPU')
+            panel.fields['gpu'].setCurrentText('Different draft GPU')
+            panel.fields['cache_path'].setText('/draft-only')
+            native = panel.control.current()
+            draft = panel._values()
+            with patch.object(self.ui, 'recommendations', return_value=({}, {})) as recommend, patch.object(self.ui, 'disk_info', return_value={}) as disk:
+                panel._refresh_review()
+                self.assertEqual(recommend.call_args[0][1], native)
+                self.assertEqual(disk.call_args[0][0], panel.control.cache_path())
+            self.assertEqual(panel._values(), draft)
+            self.assertEqual(panel.control.current(), native)
+            self.assertEqual(panel.recommended_status.text(), 'Current settings match Recommended.')

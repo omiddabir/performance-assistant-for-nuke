@@ -6,7 +6,20 @@ import os
 import tempfile
 import time
 import uuid
+import re
+import shutil
+from datetime import datetime, timedelta
 from pathlib import Path
+
+
+def is_link(path):
+    """Treat Windows junctions/reparse points as links too (Python 3.7)."""
+    path = Path(path)
+    if path.is_symlink(): return True
+    try:
+        return bool(getattr(path.lstat(), 'st_file_attributes', 0) & 0x400)
+    except FileNotFoundError:
+        return False
 
 
 def read_bytes(path):
@@ -92,7 +105,89 @@ class Store:
         self.refresh()
         return True
 
+    def _backup_root(self):
+        # Do not traverse redirected tool storage, including the backup root.
+        root = self.folder / 'backups'
+        for path in (self.directory, self.folder.parent, self.folder, root):
+            if is_link(path):
+                raise RuntimeError('Backup storage is symlinked; no changes made.')
+        return root
+
+    def save_settings(self, values, tool_version, nuke_version):
+        """Record all mapped values BEFORE any native or Frame Server mutation."""
+        root = self._backup_root()
+        root.mkdir(parents=True, exist_ok=True)
+        moment = datetime.now()
+        candidate = moment
+        existing = sorted(path.name for path in root.iterdir()
+                          if re.fullmatch(r'\d{8}-\d{6}\.json', path.name))
+        if existing:
+            try:
+                latest = datetime.strptime(existing[-1][:-5], '%Y%m%d-%H%M%S')
+                if candidate <= latest: candidate = latest + timedelta(seconds=1)
+            except ValueError:
+                pass
+        # O_EXCL reserves a unique second-stamped filename without overwriting
+        # a same-second Apply, even across processes. Payload keeps actual time.
+        while True:
+            path = root / (candidate.strftime('%Y%m%d-%H%M%S') + '.json')
+            try:
+                fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                break
+            except FileExistsError:
+                candidate += timedelta(seconds=1)
+        os.close(fd)
+        try:
+            atomic_write(path, json_bytes(dict(values=values, tool_version=tool_version,
+                         nuke_version=nuke_version, timestamp=moment.isoformat(timespec='microseconds'))))
+        except Exception:
+            path.unlink()
+            raise
+        self.prune_backups()
+        return str(path)
+
+    def setting_backups(self):
+        root = self._backup_root()
+        if not root.exists(): return []
+        entries = []
+        for path in root.iterdir():
+            if is_link(path) or not path.is_file() or not re.fullmatch(r'\d{8}-\d{6}\.json', path.name):
+                continue
+            try:
+                data = json.loads(path.read_text(encoding='utf-8'))
+                stamp = datetime.fromisoformat(data['timestamp'])
+                if not isinstance(data.get('values'), dict): continue
+                if data.get('nuke_version') != self.native.stem.replace('preferences', ''): continue
+                entries.append(dict(data, label=stamp.strftime('%Y-%m-%d %H:%M'), file=path.name))
+            except (ValueError, KeyError, TypeError, OSError):
+                continue
+        return sorted(entries, key=lambda item: (item['timestamp'], item['file']), reverse=True)
+
+    def prune_backups(self):
+        root = self._backup_root()
+        if not root.exists(): return
+        files, folders = [], []
+        for path in root.iterdir():
+            if is_link(path): continue
+            if path.is_file() and re.fullmatch(r'\d{8}-\d{6}\.json', path.name):
+                files.append(path)
+            elif path.is_dir() and re.fullmatch(r'\d{8}-\d{6}(?:-[0-9a-f]{8})?', path.name):
+                folders.append(path)
+        for entries in (files, folders):
+            for path in sorted(entries, key=lambda p: p.name, reverse=True)[20:]:
+                if is_link(path): continue
+                if path.is_dir():
+                    # Leave any subtree containing a symlink alone. rmtree also
+                    # does not descend symlinks; never use resolve() for deletion.
+                    if any(is_link(Path(base) / name) for base, dirs, names in os.walk(str(path), followlinks=False)
+                           for name in dirs + names):
+                        continue
+                    shutil.rmtree(str(path))
+                else:
+                    path.unlink()
+
     def commit(self, native_bytes, state):
+        self._backup_root()
         if self.native.is_symlink() or self.state.is_symlink():
             raise RuntimeError('Preferences are symlinked. Ask the pipeline owner to configure storage; no files changed.')
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -129,6 +224,11 @@ class Store:
                 raise
             self.journal.unlink()
             self.refresh()
+            # Retention failure must not roll back a successfully committed save.
+            try:
+                self.prune_backups()
+            except (OSError, RuntimeError):
+                pass
             return str(backup)
         finally:
             if self.lock.exists():
