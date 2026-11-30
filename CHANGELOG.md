@@ -1,4 +1,6 @@
-# 0.6.1-preview (local, unpublished)
+# 0.6.1-preview
+
+- Fixed install download links to main and updated compatibility wording with the author’s Nuke 17.1 smoke test.
 
 - One recalculated Recommended preset; saved legacy profiles migrate to custom profiles.
 - Separate unapplied changes from unsaved presets, with float-noise tolerance.

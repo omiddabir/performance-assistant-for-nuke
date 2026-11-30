@@ -1,0 +1,2 @@
+Privacy scan: PASS; tree, ZIP members and latest commit metadata checked. Known profile identities/home paths, GPU UUIDs, personal emails and recognizable token/key patterns: no findings.
+Computer-name exact-match check: unverified: author computer name unavailable

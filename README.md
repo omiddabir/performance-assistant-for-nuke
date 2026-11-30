@@ -4,7 +4,7 @@
 
 Configure Nuke for the workstation you’re using. Performance Assistant reads your CPU, RAM, GPU memory and free cache space, then shows the proposed changes alongside Nuke’s current settings. Everything runs locally.
 
-**0.6.1-preview** · Maintainer: Omid Dabirsiaghi · [Install ZIP for this preview: 0.6.1](https://github.com/omiddabir/performance-assistant-for-nuke/raw/refs/heads/release/0.6.1-preview/archives/Nuke_Performance_Assistant_v0.6.1_preview.zip)
+**0.6.1-preview** · Maintainer: Omid Dabirsiaghi · [Install ZIP for this preview: 0.6.1](https://github.com/omiddabir/performance-assistant-for-nuke/raw/refs/heads/main/archives/Nuke_Performance_Assistant_v0.6.1_preview.zip)
 
 ## Install
 
@@ -34,6 +34,6 @@ At zero extra headroom, Recommended uses all usable logical CPUs and the whole M
 
 ## Compatibility and feedback
 
-For earlier previews, the author tested UI launch and saving settings into Preferences on Windows with Nuke 15.1 and 17.1. 0.6.1 has not yet been tested inside Nuke. All other versions are untested. Nuke 13 support is not claimed. No performance improvement is claimed. The independent timeline playback cache is configured in Nuke Preferences on builds without a verified mapping.
+Nuke 17.1 (Windows): 0.6.1-preview tested by the author: UI launches, Auto configure, Apply and Restore. Nuke 15.1 (Windows): earlier previews only; UI launches and settings save into Preferences. All other versions: Untested. Nuke 13 support is not claimed. No performance improvement is claimed. The independent timeline playback cache is configured in Nuke Preferences on builds without a verified mapping.
 
 For feedback, include your Nuke version, operating system, selected preset, and expected and observed values. Diagnostics redact user and computer names, identifying folder paths and GPU UUIDs, and omit the full Preferences list. Hardware models, OS, Nuke version and setting values remain included. See the [compatibility notes](docs/COMPATIBILITY.md) and [MIT license](LICENSE).
