@@ -1,0 +1,7 @@
+Source commit: 20754b5d3c4470a132af0f0a2e754330320a9335
+Layout: nuke-performance-assistant/
+Files: 43
+Excluded: .git, verification, archives (no nested release ZIPs), bytecode
+Byte-for-byte diff: identical; missing=0 extra=0 different=0
+ZIP CRC: passed
+SHA256: 507dfadefcb47aeaa56d8d2e01b9568a5efcf00fd0a0f70d026f248f181b2a1d

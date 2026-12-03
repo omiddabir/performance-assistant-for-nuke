@@ -1,0 +1,41 @@
+test_allowed_range_does_not_silently_clamp_typed_values (test_ui_qt.QtPanelTests.test_allowed_range_does_not_silently_clamp_typed_values) ... ok
+test_auto_partial_block_status_keeps_good_fields (test_ui_qt.QtPanelTests.test_auto_partial_block_status_keeps_good_fields) ... ok
+test_busy_execution_still_blocks_write (test_ui_qt.QtPanelTests.test_busy_execution_still_blocks_write) ... ok
+test_cache_note_tracks_disk_edit_drive_and_unknown (test_ui_qt.QtPanelTests.test_cache_note_tracks_disk_edit_drive_and_unknown) ... ok
+test_cancel_save_confirmation_no_changes (test_ui_qt.QtPanelTests.test_cancel_save_confirmation_no_changes) ... ok
+test_compact_tabs_footer_and_tooltips (test_ui_qt.QtPanelTests.test_compact_tabs_footer_and_tooltips) ... ok
+test_custom_profile_create_rename_delete_and_estimate (test_ui_qt.QtPanelTests.test_custom_profile_create_rename_delete_and_estimate) ... ok
+test_deferred_apply_then_restore (test_ui_qt.QtPanelTests.test_deferred_apply_then_restore) ... ok
+test_diagnostic_cancel_does_not_write (test_ui_qt.QtPanelTests.test_diagnostic_cancel_does_not_write) ... ok
+test_diagnostic_dialog_is_save_mode_with_json_suffix (test_ui_qt.QtPanelTests.test_diagnostic_dialog_is_save_mode_with_json_suffix) ... ok
+test_double_apply_is_single_save (test_ui_qt.QtPanelTests.test_double_apply_is_single_save) ... ok
+test_edit_save_reopen_all_profiles_without_native_write (test_ui_qt.QtPanelTests.test_edit_save_reopen_all_profiles_without_native_write) ... ok
+test_explicitly_retyping_default_can_confirm_it (test_ui_qt.QtPanelTests.test_explicitly_retyping_default_can_confirm_it) ... ok
+test_final_export_is_redacted (test_ui_qt.QtPanelTests.test_final_export_is_redacted) ... ok
+test_frame_help_moved_to_tooltip (test_ui_qt.QtPanelTests.test_frame_help_moved_to_tooltip) ... ok
+test_hardware_readonly_precise_and_auto_no_confirmation (test_ui_qt.QtPanelTests.test_hardware_readonly_precise_and_auto_no_confirmation) ... ok
+test_native_and_preset_dirty_states_are_separate (test_ui_qt.QtPanelTests.test_native_and_preset_dirty_states_are_separate) ... ok
+test_noop_ok_closes_without_save_or_confirmation (test_ui_qt.QtPanelTests.test_noop_ok_closes_without_save_or_confirmation) ... ok
+test_open_is_current_and_float_noise_is_not_edited (test_ui_qt.QtPanelTests.test_open_is_current_and_float_noise_is_not_edited) ... ok
+test_open_migrates_and_keeps_selection_without_native_write (test_ui_qt.QtPanelTests.test_open_migrates_and_keeps_selection_without_native_write) ... ok
+test_ram_violation_disables_apply_and_ok_cannot_bypass (test_ui_qt.QtPanelTests.test_ram_violation_disables_apply_and_ok_cannot_bypass) ... ok
+test_recommended_cannot_save_without_new_unique_name (test_ui_qt.QtPanelTests.test_recommended_cannot_save_without_new_unique_name) ... ok
+test_recommended_comparison_ignores_draft_gpu_and_folder (test_ui_qt.QtPanelTests.test_recommended_comparison_ignores_draft_gpu_and_folder) ... ok
+test_recommended_recalculates_and_headroom_scales (test_ui_qt.QtPanelTests.test_recommended_recalculates_and_headroom_scales) ... ok
+test_recommended_status_compares_native_not_draft (test_ui_qt.QtPanelTests.test_recommended_status_compares_native_not_draft) ... ok
+test_restore_dialog_selects_backup_and_does_not_write_until_confirmed (test_ui_qt.QtPanelTests.test_restore_dialog_selects_backup_and_does_not_write_until_confirmed) ... /workspace/scratch/4abc7f55ffa7/publish-npa/nuke_performance_assistant/ui.py:665: DeprecationWarning: 'exec_' will be removed in the future. Use 'exec' instead.
+  result = dialog.exec_() if hasattr(dialog, 'exec_') else dialog.exec()
+This plugin does not support propagateSizeHints()
+ok
+test_restore_over_limit_uses_existing_confirmation_flow (test_ui_qt.QtPanelTests.test_restore_over_limit_uses_existing_confirmation_flow) ... ok
+test_stale_preset_value_visible_and_apply_rejected (test_ui_qt.QtPanelTests.test_stale_preset_value_visible_and_apply_rejected) ... ok
+test_switch_cannot_confirm_default_or_borrow_another_profile (test_ui_qt.QtPanelTests.test_switch_cannot_confirm_default_or_borrow_another_profile) ... ok
+test_switch_retains_unsaved_drafts (test_ui_qt.QtPanelTests.test_switch_retains_unsaved_drafts) ... ok
+test_unknown_gpu_does_not_inherit_old_vram (test_ui_qt.QtPanelTests.test_unknown_gpu_does_not_inherit_old_vram) ... ok
+test_user_auto_disabled_and_focused_full_threads (test_ui_qt.QtPanelTests.test_user_auto_disabled_and_focused_full_threads) ... ok
+test_worker_confirmation_requires_edit_and_survives_save (test_ui_qt.QtPanelTests.test_worker_confirmation_requires_edit_and_survives_save) ... ok
+
+----------------------------------------------------------------------
+Ran 33 tests in 0.504s
+
+OK

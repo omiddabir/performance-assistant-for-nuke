@@ -134,13 +134,19 @@ class InvariantSweepTests(unittest.TestCase):
         vram=h['gpus'][0]['vram_gb']
         if 'gpu' not in blocked and vram is not None:
             used_gpu=v['texture_mb']/1024.+(0 if v.get('blink_disabled') else vram*v['blink_pct']/100.)
-            self.assertLessEqual(used_gpu,vram*.8+1e-8)
+            self.assertLessEqual(used_gpu,vram-max(vram*.2,2)+1e-8)
         if 'disk' not in blocked:
             disk=h['disk']; capacity=max(0.,disk['free_gb']-max(20.,disk['total_gb']*.1))*1024**3/1e9
             self.assertLessEqual(v['disk_gb']+v['paint_disk_gb'],capacity+1e-8)
-        if 'cpu' not in blocked: self.assertLessEqual(v['threads'],h['logical_cpus'])
+        scale = 1 - h['headroom_pct'] / 100.
+        if 'cpu' not in blocked:
+            self.assertEqual(v['threads'], max(1, math.floor(h['logical_cpus'] * scale)))
+        if 'texture_mb' in proposal:
+            cap = math.floor((vram - max(.2*vram, 2) - vram*40/100.) * 1024)
+            self.assertEqual(v['texture_mb'], max(1, math.floor(cap * scale)))
+            self.assertEqual(v['blink_pct'], 40)
         if 'shape' not in blocked:
-            for key in ('playback_pct','paint_pct'): self.assertTrue(0<=v[key]<=100)
+            for key in ('playback_pct','paint_pct'): self.assertEqual(v[key], 100)
         self.assertFalse(check_limits(proposal,c,h))
 
     def test_full_capacity_sweep_presets_and_auto(self):
@@ -166,8 +172,10 @@ class InvariantSweepTests(unittest.TestCase):
                             comp_pct=rng.randint(1,90),texture_mb=rng.randint(1,40000),
                             blink_pct=rng.randint(1,100),disk_gb=rng.randint(1,2000),
                             paint_disk_gb=rng.randint(1,2000),frame_server=True)
-                        for mode in ('Shared','Comp focused'):
-                            case=(scenario,mode); cases.add(case); variants+=1
+                        for headroom in (0, 50):
+                            mode = 'Recommended'
+                            h['headroom_pct'] = headroom
+                            case=(scenario,headroom); cases.add(case); variants+=1
                             proposal,why=recommendations(h,c,['GPU'],mode)
                             loaded=presets.load(mode,c,h,['GPU'])
                             self.assertEqual(loaded,dict(c,**proposal))
@@ -183,7 +191,7 @@ class InvariantSweepTests(unittest.TestCase):
         self.assertEqual(len(cases),93564)
         self.assertEqual(variants,187128)
         for group in ('ram','gpu','disk'): self.assertGreater(len(blocked_cases[group]),0)
-        print('\nCAPACITY SWEEP seed=20261115 unique_hardware={} x presets=2 cases={} estimate_variants={} blocked={}'.format(
+        print('\nCAPACITY SWEEP seed=20261115 unique_hardware={} x headroom_values=2 x presets=1 cases={} estimate_variants={} blocked={}'.format(
             len(scenarios),len(cases),variants,{k:len(v) for k,v in blocked_cases.items()}),flush=True)
 
     def test_restore_sweep(self):

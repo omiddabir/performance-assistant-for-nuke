@@ -39,7 +39,7 @@ class LimitsTests(unittest.TestCase):
         c = current(); c.update(comp_pct=25, timeline_pct=5)
         self.assertEqual(ceilings(h,c)['workers'][0], 4)
         h['available_gb']=0
-        self.assertEqual(ceilings(h,c)['workers'][0], 0)
+        self.assertEqual(ceilings(h,c)['workers'][0], 4)
     def test_worker_auto_gpu_conservative_cpu_scales(self):
         h=hardware(); h['worker_ram_gb']=8
         self.assertEqual(recommendations(h,current(),[current()['gpu']], 'Comp focused')[0]['workers'],1)
@@ -54,7 +54,7 @@ class CustomPresetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p=Presets(d)
             for i in range(35): p.save('شات '+str(i), {'threads':i+1})
-            q=Presets(d); self.assertEqual(len(q.names()),38)
+            q=Presets(d); self.assertEqual(len(q.names()),36)
             q.rename('شات 1','My Shot'); q.delete('شات 2')
             r=Presets(d)
             self.assertEqual(r.profiles['My Shot']['threads'],2)
@@ -63,16 +63,16 @@ class CustomPresetTests(unittest.TestCase):
     def test_delete_keeps_unsaved_builtin_default(self):
         with tempfile.TemporaryDirectory() as d:
             p=Presets(d); p.save('Shot',{'threads':3}); p.delete('Shot')
-            self.assertNotIn('Shared', Presets(d).profiles)
-            self.assertEqual(Presets(d).load('Shared',current(),hardware(),[])['threads'],12)
+            self.assertNotIn('Recommended', Presets(d).profiles)
+            self.assertEqual(Presets(d).load('Recommended',current(),hardware(),[])['threads'],16)
 
     def test_conflict_and_builtin_protection(self):
         with tempfile.TemporaryDirectory() as d:
             p=Presets(d); p.save('Shot',{'threads':8}); q=Presets(d)
             p.save('Other',{'threads':4})
             with self.assertRaises(RuntimeError): q.rename('Shot','New')
-            with self.assertRaises(ValueError): p.delete('Shared')
-            with self.assertRaises(ValueError): p.rename('Comp focused','New')
+            with self.assertRaises(ValueError): p.delete('Recommended')
+            with self.assertRaises(ValueError): p.rename('Recommended','New')
             with self.assertRaises(ValueError): p.save(' ',{})
 
 class Settings:

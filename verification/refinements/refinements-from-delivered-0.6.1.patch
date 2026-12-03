@@ -1,0 +1,463 @@
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,7 +2,7 @@
+ 
+ - One recalculated Recommended preset; saved legacy profiles migrate to custom profiles.
+ - Separate unapplied changes from unsaved presets, with float-noise tolerance.
+-- Joint 95% recommendations, adjustable room for other programs, and a 2 GiB GPU reserve floor.
++- Recommended uses all usable threads and the full texture ceiling at 40% Blink before extra headroom; RAM and disk factors stay at 95%. Playback and paint overlap at 100% each. GPU reserve is the greater of 20% or 2 GiB.
+ - Timestamped setting backups before writes, confirmed key-level restore, and bounded retention.
+ - Total-RAM worker limits with a separate current-free-memory warning; fresh timestamped hardware scans.
+ - Preferences ranges and hardware-derived limits have distinct labels.
+--- a/README.md
++++ b/README.md
+@@ -30,7 +30,7 @@
+ 
+ **Apply** saves to Nuke; **Save preset** saves your profile separately. **Restore** lets you choose a dated copy and compare values before confirmation. The tool keeps the newest 20 setting copies and 20 older whole-file backup folders in its own storage; Restore changes only mapped settings. Stop active renders before applying and restart Nuke if prompted.
+ 
+-Recommended uses 95% of calculated limits, with RAM caches planned together, a 75/25 disk-cache split, and a 40% Blink starting point. GPU planning leaves at least 20% or 2 GiB for other use. These are estimates, not measured optimal settings. Worker RAM must be confirmed before allowing multiple workers. Insufficient free RAM now is a separate warning, not a change to the computer's capacity.
++At zero extra headroom, Recommended uses all usable logical CPUs and the whole MiB texture ceiling at 40% Blink. Joint RAM cache targets and the shared disk budget use 95% of their limits; disk is split 75/25. Extra headroom reduces threads, texture, RAM cache and disk; Blink stays at 40%. Playback and paint each use up to 100% of the same comp cache, without another RAM allocation. GPU planning leaves at least 20% or 2 GiB for other use. These are estimates, not measured optimal settings. Worker RAM must be confirmed before allowing multiple workers. Insufficient free RAM now is a separate warning, not a change to the computer's capacity.
+ 
+ ## Compatibility and feedback
+ 
+--- a/START_HERE_FA.md
++++ b/START_HERE_FA.md
+@@ -29,6 +29,8 @@
+ 
+ پنجره هنگام باز شدن سیستم را اسکن می‌کند و مقدارهای فعلی نوک را نشان می‌دهد. در Recommended دکمهٔ **Auto configure** پیشنهادها را آماده می‌کند؛ انتخاب پریست شخصی، مقدارهای آن را می‌خواند. گزینهٔ **Leave free for other programs (%)** پیشنهادهای پردازنده، حافظه و دیسک را کمتر می‌کند تا برای برنامه‌های دیگر جا بماند؛ این گزینه در سیستم‌عامل حافظه‌ای رزرو نمی‌کند.
+ 
++بدون فضای آزاد اضافه، Recommended همهٔ پردازنده‌های منطقی و سقف مجاز کش بافت را با Blink ثابت روی ۴۰٪ پیشنهاد می‌دهد. برای کش‌های RAM و دیسک، ضریب ۹۵٪ حفظ می‌شود. سهم پخش و نقاشی هرکدام ۱۰۰٪ از همان کش کامپ است و حافظهٔ جداگانه نمی‌گیرد.
++
+ **Apply** تنظیمات را در نوک و **Save preset** مقدارها را در پریست شخصی ذخیره می‌کند. **Restore** نسخه‌های تاریخ‌دار را برای مقایسه و تأیید نشان می‌دهد؛ فقط تنظیمات تحت کنترل افزونه بازگردانده می‌شوند. بیست بکاپ آخر تنظیمات و بیست پوشهٔ بکاپ کامل قبلی نگهداری می‌شوند. پیش از Apply رندرهای فعال را متوقف کنید و اگر درخواست شد، نوک را دوباره باز کنید.
+ 
+ ## سازگاری و گزارش مشکل
+--- a/nuke_performance_assistant/policy.py
++++ b/nuke_performance_assistant/policy.py
+@@ -1,7 +1,8 @@
+ """Explainable starting budgets, not measured optimal settings or Foundry presets."""
+ import math
+ from .specs import normalized, BY_KEY
+-from .tuning import (RECOMMENDED_FACTOR, BLINK_BASELINE, SUBCACHE_PERCENT,
++from .tuning import (FACTOR_THREADS, FACTOR_TEXTURE, FACTOR_RAM_CACHE, FACTOR_DISK,
++                     BLINK_BASELINE, PLAYBACK_PERCENT, PAINT_PERCENT,
+                      DISK_COMP_SHARE, HEADROOM_DEFAULT, HEADROOM_MAX)
+ 
+ 
+@@ -69,8 +70,8 @@
+         value = max(spec.low, min(spec.high, baseline * scale))
+         return math.floor(value) if spec.kind == 'int' else down(value)
+     cpus = max(1, int(hw.get('logical_cpus') or 1))
+-    put('threads', max(1, math.floor(RECOMMENDED_FACTOR * cpus * scale)),
+-        '95% of available logical CPUs, reduced by your other-programs allowance.')
++    put('threads', max(1, math.floor(FACTOR_THREADS * cpus * scale)),
++        'All available logical CPUs, reduced by your other-programs allowance.')
+     selected = current.get('gpu')
+     options = [d for d in devices if normalized(d) not in
+                ('cpu', 'usecpu', 'nogpudevice', 'none', 'default', 'automatic', 'auto')]
+@@ -100,28 +101,29 @@
+         pool = 100 * (ram - ledger['os_reserve'] - ledger['processing_reserve'] -
+                       ledger['worker_count'] * ledger['peak']) / ram
+         if len(keys) == 2:
+-            baseline = RECOMMENDED_FACTOR * max(0, pool) / (1 + RECOMMENDED_FACTOR)
++            baseline = FACTOR_RAM_CACHE * max(0, pool) / (1 + FACTOR_RAM_CACHE)
+             for key in keys:
+                 put(key, scaled(key, baseline), '95% of the jointly computed RAM limit, reduced for other programs.')
+         elif keys:
+             key = keys[0]
+             cap = ceilings(hw, planned)[key][0]
+-            put(key, scaled(key, RECOMMENDED_FACTOR * cap), '95% of the shared RAM limit, reduced for other programs.')
+-    for key in ('playback_pct', 'paint_pct'):
+-        put(key, SUBCACHE_PERCENT, 'Overlapping share of comp cache; no additional RAM allocation.')
++            put(key, scaled(key, FACTOR_RAM_CACHE * cap), '95% of the shared RAM limit, reduced for other programs.')
++    for key, share in (('playback_pct', PLAYBACK_PERCENT), ('paint_pct', PAINT_PERCENT)):
++        put(key, share, 'Overlapping share of comp cache; no additional RAM allocation.')
+     vram = gpu_vram(selected, hw) if selected else None
+     if positive(vram):
+-        baseline = dict(planned)
++        baseline = dict(planned, blink_disabled=False)
++        baseline.setdefault('blink_pct', BLINK_BASELINE)
+         if 'blink_pct' in current and 'blink_pct' not in locks:
+             baseline['blink_pct'] = BLINK_BASELINE
+-            put('blink_pct', scaled('blink_pct', BLINK_BASELINE), 'Foundry 40% starting point, reduced for other programs.')
++            put('blink_pct', BLINK_BASELINE, '40% Blink baseline.')
+         cap = ceilings(hw, baseline)['texture_mb'][0]
+-        put('texture_mb', scaled('texture_mb', RECOMMENDED_FACTOR * cap), '95% of the texture limit at the baseline Blink share, reduced for other programs.')
++        put('texture_mb', scaled('texture_mb', FACTOR_TEXTURE * cap), 'Full texture limit at the baseline Blink share, reduced for other programs.')
+     budget = disk_budget(hw)
+     if budget is not None:
+         keys = [k for k in ('disk_gb', 'paint_disk_gb') if k in current and k not in locks]
+         fixed = sum(current.get(k, 0) for k in ('disk_gb', 'paint_disk_gb') if k not in keys)
+-        allowance = max(0, budget - fixed) * RECOMMENDED_FACTOR
++        allowance = max(0, budget - fixed) * FACTOR_DISK
+         for key in keys:
+             share = (DISK_COMP_SHARE if key == 'disk_gb' else 1 - DISK_COMP_SHARE) if len(keys) == 2 else 1
+             put(key, scaled(key, allowance * share), '95% of the joint disk allowance, split 75/25 and reduced for other programs.')
+--- a/nuke_performance_assistant/tuning.py
++++ b/nuke_performance_assistant/tuning.py
+@@ -1,7 +1,12 @@
+ """All Recommended policy factors; these are estimates, not performance promises."""
+-RECOMMENDED_FACTOR = 0.95
++FACTOR_THREADS = 1.0
++FACTOR_TEXTURE = 1.0
++FACTOR_RAM_CACHE = 0.95
++FACTOR_DISK = 0.95
+ BLINK_BASELINE = 40.0
+-SUBCACHE_PERCENT = 90.0
++# Both shares overlap within comp cache; the RAM ledger counts comp cache only once.
++PLAYBACK_PERCENT = 100
++PAINT_PERCENT = 100
+ DISK_COMP_SHARE = 0.75
+ HEADROOM_DEFAULT = 0.0
+ HEADROOM_MAX = 50.0
+--- a/nuke_performance_assistant/ui.py
++++ b/nuke_performance_assistant/ui.py
+@@ -72,6 +72,8 @@
+         self.delete_action.triggered.connect(lambda: self._safe(self._delete_preset))
+         manage.setMenu(menu); row.addWidget(manage)
+         home_layout.addLayout(row)
++        self.recommended_status = QtWidgets.QLabel()
++        home_layout.addWidget(self.recommended_status)
+         row = QtWidgets.QHBoxLayout()
+         self.auto = self._button('Auto configure', 'Recalculate this preset from hardware; replaces staged edits.', self._auto)
+         row.addWidget(self.auto)
+@@ -87,7 +89,7 @@
+         self.worker_ram = QtWidgets.QDoubleSpinBox(); self.worker_ram.setRange(.25, 65536)
+         self.worker_ram_confirmed = self.presets.confirmed.get(self.current_name, False)
+         self.worker_ram.setValue(self.presets.planning.get(self.current_name, 8))
+-        self.worker_ram.setToolTip('Estimated peak RAM per worker, including nodes and caches. Replace 8 GiB with a measured peak.')
++        self.worker_ram.setToolTip('Estimated memory one Frame Server worker needs. Render a typical shot with one worker, note its highest memory use in Task Manager, and enter it here to allow more workers.')
+         self.review_title = QtWidgets.QLabel('Pending changes')
+         home_layout.addWidget(self.review_title)
+         self.review = QtWidgets.QPlainTextEdit()
+@@ -123,18 +125,15 @@
+                 self.fields[spec.key] = field
+                 self._set_value(spec.key, current[spec.key])
+             if group == 'Frame Server':
+-                form.addRow('RAM per worker (GiB, estimate)', self.worker_ram)
+-                self.worker_estimate_state = QtWidgets.QLabel()
+-                form.addRow(self.worker_estimate_state)
+-                hint = QtWidgets.QLabel('Render a representative shot with one worker. Monitor its peak RAM in Task Manager, then enter that peak with headroom.')
+-                hint.setWordWrap(True)
+-                form.addRow(hint)
+-                note = QtWidgets.QLabel('Focus and export render limits: use Nuke Preferences.')
+-                note.setWordWrap(True)
+-                note.setToolTip('These mappings are not verified in this preview; they are left unchanged.')
+-                form.addRow(note)
++                label = QtWidgets.QLabel('RAM per worker (GiB, estimate)')
++                label.setToolTip(self.worker_ram.toolTip())
++                form.addRow(label, self.worker_ram)
+             if group in ('Cache', 'Frame Server'):
+                 form.addRow(self._button('Open Nuke Preferences…', 'Close this preview and edit the native controls.', self._native_preferences))
++            if group == 'Cache':
++                self.cache_note = QtWidgets.QLabel()
++                self.cache_note.setWordWrap(True)
++                form.addRow(self.cache_note)
+             scroll = QtWidgets.QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(page)
+             self.tabs.addTab(scroll, group)
+         self.status = QtWidgets.QLabel('Not applied.')
+@@ -282,7 +281,30 @@
+         values = self._values()
+         hw = self._hw()
+         limits = ceilings(hw, values)
+-        self.worker_estimate_state.setText('User-confirmed estimate' if self.worker_ram_confirmed else 'Unconfirmed estimate — one worker maximum')
++        allowance = limits['disk_gb'][0]
++        note = ('These are limits, not reserved space. Comp playback and Comp paint are shares of the '
++                'Comp cache in memory. They overlap, so each can be up to 100% without adding up '
++                'to more than the Comp cache.')
++        if allowance is not None:
++            comp, paint = values.get('disk_gb', 0), values.get('paint_disk_gb', 0)
++            note = ('Comp disk cache and RotoPaint disk cache are stored on the same drive, so together '
++                    'they may use at most {0} GB (free space on the cache drive minus a safety reserve). '
++                    'Now: {1} + {2} = {3} of {0} GB. ').format(
++                        *map(format_value, (allowance, comp, paint, comp + paint))) + note
++        self.cache_note.setText(note)
++        current = self.control.current()
++        recommended = self.current_name in NAMES
++        self.recommended_status.setVisible(recommended)
++        if recommended:
++            comparison_hw = dict(hw)
++            comparison_hw['disk'] = disk_info(self.control.cache_path())
++            proposal, _ = recommendations(comparison_hw, current, self.control.devices(), 'Recommended')
++            target = dict(current, **proposal)
++            matches = all(equivalent(value, target[key]) for key, value in current.items())
++            self.recommended_status.setText('Current settings match Recommended.' if matches else
++                'Current settings differ from Recommended. Press Auto configure to review the changes.')
++        else:
++            self.recommended_status.clear()
+         for key, label in self.max_labels.items():
+             maximum, reason = limits[key]
+             application_range = key in ('frame_timeout', 'playback_pct', 'paint_pct')
+@@ -292,7 +314,7 @@
+                 label.setText('Allowed range: {}–{}'.format(format_value(spec.low), format_value(spec.high)))
+                 reason = 'Preferences range, not a hardware limit. Typed values stay visible; Apply checks the supported range and Nuke readback.'
+             if key == 'workers' and not self.worker_ram_confirmed:
+-                label.setText('unconfirmed estimate: ' + format_value(maximum))
++                label.setText(label.text() + ' (estimated, not measured)')
+             if key in ('disk_gb', 'paint_disk_gb') and maximum is not None:
+                 combined = values.get('disk_gb', 0) + values.get('paint_disk_gb', 0)
+                 label.setText('Safe maximum for this computer: {:g} GB (both caches)'.format(maximum))
+@@ -379,12 +401,17 @@
+             self.mode.blockSignals(True); self.mode.setCurrentText(self.current_name); self.mode.blockSignals(False)
+             nuke.message(str(exc))
+ 
++    def _recommendation(self, current, hw):
++        # Compare and Auto use the same plan, including an explicitly selected device.
++        inputs = dict(current)
++        if 'gpu' in inputs and 'gpu' in self.fields:
++            inputs['gpu'] = self.fields['gpu'].currentText()
++        proposal, reasons = recommendations(hw, inputs, self.control.devices(), self.current_name)
++        return inputs, proposal, reasons
++
+     def _auto(self):
+         if self.current_name not in NAMES: return
+-        inputs = self.control.current()
+-        # Device and manually confirmed worker peak are explicit user choices.
+-        if 'gpu' in self.fields: inputs['gpu'] = self._values()['gpu']
+-        values, reasons = recommendations(self._hw(), inputs, self.control.devices(), self.current_name)
++        inputs, values, reasons = self._recommendation(self.control.current(), self._hw())
+         if 'blocked' in reasons:
+             self.last_reasons = reasons
+             self._refresh_review()
+--- a/tests/test_core.py
++++ b/tests/test_core.py
+@@ -63,7 +63,7 @@
+ class PolicyTests(unittest.TestCase):
+     def test_budgets_not_maxima(self):
+         v, why = recommendations(hardware(), current(), [current()['gpu']])
+-        self.assertLess(v['threads'], 16)
++        self.assertEqual(v['threads'], 16)
+         self.assertLess(v['comp_pct'], 90)
+         self.assertEqual(v['workers'], 1)
+         self.assertTrue(all(why[k] for k in v))
+--- a/tests/test_presets.py
++++ b/tests/test_presets.py
+@@ -21,7 +21,7 @@
+     def test_defaults_and_user_snapshot(self):
+         with tempfile.TemporaryDirectory() as d:
+             p = Presets(d)
+-            self.assertEqual(p.load('Recommended', current(), hardware(), [])['threads'], 15)
++            self.assertEqual(p.load('Recommended', current(), hardware(), [])['threads'], 16)
+             self.assertEqual(p.names(), ['Recommended'])
+             p.save('Shot C', current())
+             self.assertEqual(p.load('Shot C', current(), hardware(), []), current())
+@@ -45,9 +45,9 @@
+ 
+ class BudgetTests(unittest.TestCase):
+     def test_focused_exposes_all_cpu_on_small_and_large_systems(self):
+-        for cpus in [1, 2, 16, 32, 128]:
++        for cpus in [1, 2, 4, 16, 32, 128]:
+             h = hardware(); h['logical_cpus'] = cpus
+-            self.assertEqual(recommendations(h, current(), [], 'Recommended')[0]['threads'], max(1, math.floor(.95 * cpus)))
++            self.assertEqual(recommendations(h, current(), [], 'Recommended')[0]['threads'], cpus)
+     def test_joint_cache_and_noncache_reserves(self):
+         for ram in [2, 8, 16, 32, 96, 512]:
+             h = hardware(); h['ram_gb'] = ram
+@@ -58,7 +58,7 @@
+     def test_focused_does_not_max_out_blink(self):
+         values, _ = recommendations(hardware(), current(), [current()['gpu']], 'Recommended')
+         self.assertEqual(values['blink_pct'], 40)
+-        self.assertEqual(values['texture_mb'], math.floor(.95 * math.floor(16 * .4 * 1024)))
++        self.assertEqual(values['texture_mb'], math.floor(16 * .4 * 1024))
+         self.assertLess(values['texture_mb'] / 1024 + 16 * values['blink_pct'] / 100, 16)
+     def test_disk_budgets_scale_and_leave_reserve(self):
+         for free in [0, 10, 50, 400, 900]:
+--- a/tests/test_safety_invariants.py
++++ b/tests/test_safety_invariants.py
+@@ -138,9 +138,15 @@
+         if 'disk' not in blocked:
+             disk=h['disk']; capacity=max(0.,disk['free_gb']-max(20.,disk['total_gb']*.1))*1024**3/1e9
+             self.assertLessEqual(v['disk_gb']+v['paint_disk_gb'],capacity+1e-8)
+-        if 'cpu' not in blocked: self.assertLessEqual(v['threads'],h['logical_cpus'])
++        scale = 1 - h['headroom_pct'] / 100.
++        if 'cpu' not in blocked:
++            self.assertEqual(v['threads'], max(1, math.floor(h['logical_cpus'] * scale)))
++        if 'texture_mb' in proposal:
++            cap = math.floor((vram - max(.2*vram, 2) - vram*40/100.) * 1024)
++            self.assertEqual(v['texture_mb'], max(1, math.floor(cap * scale)))
++            self.assertEqual(v['blink_pct'], 40)
+         if 'shape' not in blocked:
+-            for key in ('playback_pct','paint_pct'): self.assertTrue(0<=v[key]<=100)
++            for key in ('playback_pct','paint_pct'): self.assertEqual(v[key], 100)
+         self.assertFalse(check_limits(proposal,c,h))
+ 
+     def test_full_capacity_sweep_presets_and_auto(self):
+--- a/tests/test_ui_qt.py
++++ b/tests/test_ui_qt.py
+@@ -91,7 +91,7 @@
+         self.panel.mode.setCurrentText('Recommended')
+         self.panel.fields['threads'].setValue(5)
+         self.panel._auto()
+-        self.assertEqual(self.panel.fields['threads'].value(), 15)
++        self.assertEqual(self.panel.fields['threads'].value(), 16)
+ 
+     def test_diagnostic_dialog_is_save_mode_with_json_suffix(self):
+         from unittest.mock import MagicMock
+@@ -155,7 +155,7 @@
+         before = self.panel._values()
+         with patch.object(self.nuke, 'ask', side_effect=AssertionError('No auto confirmation allowed')):
+             self.panel._auto()
+-        self.assertEqual(self.panel.fields['threads'].value(), 15)
++        self.assertEqual(self.panel.fields['threads'].value(), 16)
+         self.assertFalse(self.panel.control.store.native.exists())
+         self.assertFalse(hasattr(self.panel, 'undo_auto'))
+         self.panel.reject()
+@@ -179,7 +179,7 @@
+         from nuke_performance_assistant.presets import Presets
+         self.assertFalse(self.panel.worker_ram_confirmed)
+         label=self.panel.max_labels['workers']
+-        self.assertIn('unconfirmed estimate',label.text())
++        self.assertEqual(label.text(), 'Safe maximum for this computer: 1 (estimated, not measured)')
+         self.assertNotIn('Budget max',label.text())
+         self.panel._auto()
+         self.assertFalse(self.panel.worker_ram_confirmed)
+@@ -188,7 +188,7 @@
+         self.assertFalse(self.panel.worker_ram_confirmed)
+         self.panel.worker_ram.setValue(9)
+         self.assertTrue(self.panel.worker_ram_confirmed)
+-        self.assertNotIn('unconfirmed',label.text())
++        self.assertNotIn('not measured',label.text())
+         with patch.object(self.ui.QtWidgets.QInputDialog, 'getText', return_value=('Measured', True)):
+             self.panel._save_preset()
+         self.assertTrue(Presets(self.panel.control.store.folder).confirmed['Measured'])
+@@ -330,7 +330,7 @@
+         self.panel.mode.setCurrentText('Shot')
+         self.panel.hardware['logical_cpus']=32
+         self.panel.mode.setCurrentText('Recommended')
+-        self.assertEqual(self.panel._values()['threads'],15)  # 95% of 32, then 50% allowance
++        self.assertEqual(self.panel._values()['threads'],16)  # 32 threads with 50% headroom
+         self.assertFalse(self.panel.rename_action.isEnabled())
+         self.assertFalse(self.panel.delete_action.isEnabled())
+ 
+@@ -377,3 +377,68 @@
+         self.assertEqual(other.mode.itemText(0),'Recommended')
+         self.assertEqual(other._values(),other.control.current())
+         self.assertFalse(other.control.store.native.exists())
++
++    def test_frame_help_moved_to_tooltip(self):
++        page = self.panel.tabs.widget(4)
++        labels = page.findChildren(QtWidgets.QLabel)
++        caption = next(w for w in labels if w.text() == 'RAM per worker (GiB, estimate)')
++        self.assertEqual(caption.toolTip(), self.panel.worker_ram.toolTip())
++        self.assertIn('note its highest memory use in Task Manager', caption.toolTip())
++        self.assertFalse(any(('Unconfirmed estimate' in w.text() or 'Render a representative' in w.text()
++                              or 'Focus and export' in w.text()) for w in labels))
++        self.assertIn('Open Nuke Preferences…', [w.text() for w in page.findChildren(QtWidgets.QPushButton)])
++
++    def test_cache_note_tracks_disk_edit_drive_and_unknown(self):
++        from test_native15 import fixture
++        self.nuke.prefs = fixture()
++        def drive(path):
++            return {'total_gb': 1000., 'free_gb': 400.} if path == '/tmp' else {}
++        with patch.object(self.ui, 'detect', return_value=self.panel.hardware), patch.object(self.ui, 'disk_info', side_effect=drive):
++            panel = self.ui.AssistantPanel()
++            self.addCleanup(panel.deleteLater)
++            panel.fields['disk_gb'].setValue(12.35)
++            self.assertIn('Now: 12.35 + 100 = 112.35 of 322.12 GB.', panel.cache_note.text())
++            panel.fields['cache_path'].setText('/missing-drive')
++            self.assertNotIn('Now:', panel.cache_note.text())
++            self.assertNotIn('322.12', panel.cache_note.text())
++            self.assertIn('They overlap', panel.cache_note.text())
++
++    def test_recommended_status_compares_native_not_draft(self):
++        panel = self.panel
++        self.assertIn('differ from Recommended', panel.recommended_status.text())
++        panel._auto()
++        self.assertIn('differ from Recommended', panel.recommended_status.text())
++        proposed = panel._values()
++        self.nuke.prefs._knobs['cache'].setValue(proposed['comp_pct'] + .000001)
++        panel.fields['threads'].setValue(2)
++        draft = panel._values()
++        native = panel.control.current()
++        panel._refresh_review()
++        self.assertEqual(panel.recommended_status.text(), 'Current settings match Recommended.')
++        self.assertEqual(panel._values(), draft)
++        self.assertEqual(panel.control.current(), native)
++        self.assertFalse(panel.control.store.native.exists())
++        panel.presets.save('Manual', {'threads': 2})
++        panel.mode.addItem('Manual')
++        panel.mode.setCurrentText('Manual')
++        self.assertTrue(panel.recommended_status.isHidden())
++        self.assertEqual(panel.recommended_status.text(), '')
++
++    def test_recommended_comparison_ignores_draft_gpu_and_folder(self):
++        from test_native15 import fixture
++        self.nuke.prefs = fixture()
++        with patch.object(self.ui, 'detect', return_value=self.panel.hardware), patch.object(self.ui, 'disk_info', return_value=self.panel.hardware['disk']):
++            panel = self.ui.AssistantPanel()
++            self.addCleanup(panel.deleteLater)
++            panel.fields['gpu'].addItem('Different draft GPU')
++            panel.fields['gpu'].setCurrentText('Different draft GPU')
++            panel.fields['cache_path'].setText('/draft-only')
++            native = panel.control.current()
++            draft = panel._values()
++            with patch.object(self.ui, 'recommendations', return_value=({}, {})) as recommend, patch.object(self.ui, 'disk_info', return_value={}) as disk:
++                panel._refresh_review()
++                self.assertEqual(recommend.call_args[0][1], native)
++                self.assertEqual(disk.call_args[0][0], panel.control.cache_path())
++            self.assertEqual(panel._values(), draft)
++            self.assertEqual(panel.control.current(), native)
++            self.assertEqual(panel.recommended_status.text(), 'Current settings match Recommended.')
+--- a/tests/test_v040.py
++++ b/tests/test_v040.py
+@@ -64,7 +64,7 @@
+         with tempfile.TemporaryDirectory() as d:
+             p=Presets(d); p.save('Shot',{'threads':3}); p.delete('Shot')
+             self.assertNotIn('Recommended', Presets(d).profiles)
+-            self.assertEqual(Presets(d).load('Recommended',current(),hardware(),[])['threads'],15)
++            self.assertEqual(Presets(d).load('Recommended',current(),hardware(),[])['threads'],16)
+ 
+     def test_conflict_and_builtin_protection(self):
+         with tempfile.TemporaryDirectory() as d:
+--- a/tests/test_v061.py
++++ b/tests/test_v061.py
+@@ -18,16 +18,16 @@
+ 
+ 
+ class RecommendationTests(unittest.TestCase):
+-    def test_exact_95_percent_rules_and_shared_ram_solution(self):
++    def test_exact_resource_factors_and_shared_ram_solution(self):
+         h = hardware(); h.update(ram_gb=128, worker_ram_confirmed=False, worker_ram_gb=8)
+         c = current(); c['frame_server'] = False
+         v, why = recommendations(h, c, [c['gpu']])
+-        self.assertEqual(v['threads'], 15)
++        self.assertEqual(v['threads'], 16)
+         self.assertEqual(v['workers'], 1)
+         self.assertNotIn('frame_server', v)
+         self.assertEqual(v['blink_pct'], 40)
+-        self.assertEqual(v['texture_mb'], math.floor(.95 * math.floor(16 * .4 * 1024)))
+-        self.assertEqual((v['playback_pct'], v['paint_pct']), (90, 90))
++        self.assertEqual(v['texture_mb'], math.floor(16 * .4 * 1024))
++        self.assertEqual((v['playback_pct'], v['paint_pct']), (100, 100))
+         pool = 100 * (128 - 12.8 - 12.8 - 8) / 128
+         each = math.floor((.95 * pool / 1.95) * 100) / 100
+         self.assertEqual((v['comp_pct'], v['timeline_pct']), (each, each))
+@@ -46,7 +46,7 @@
+             cap = math.floor((vram - max(.2 * vram, 2) - .4 * vram) * 1024)
+             self.assertEqual(ceilings(h, c)['texture_mb'][0], cap)
+             v, _ = recommendations(h, c, [c['gpu']])
+-            self.assertEqual(v['texture_mb'], math.floor(.95 * cap))
++            self.assertEqual(v['texture_mb'], cap)
+             self.assertLessEqual(v['texture_mb']/1024 + vram*v['blink_pct']/100, vram-max(.2*vram, 2))
+             self.assertTrue(check_limits({'texture_mb': cap + 1}, c, h))
+         h['gpus'] = []
+@@ -75,7 +75,8 @@
+             h['disk']={'free_gb':rng.uniform(5,4000),'total_gb':5000}
+             c=current(); c['frame_server']=False
+             for factor in (.5,.95,1.):
+-                with patch('nuke_performance_assistant.policy.RECOMMENDED_FACTOR',factor):
++                with patch.multiple('nuke_performance_assistant.policy', FACTOR_THREADS=factor,
++                                    FACTOR_TEXTURE=factor, FACTOR_RAM_CACHE=factor, FACTOR_DISK=factor):
+                     previous=None
+                     for headroom in (0,12.5,25,50):
+                         v, reasons=recommendations(h,c,[c['gpu']],headroom=headroom)
+@@ -142,8 +143,8 @@
+                 with self.assertRaises(ValueError): operation()
+             h=hardware(); a=p.load('Recommended',current(),h,[])
+             h['logical_cpus']=32
+-            self.assertEqual(p.load('Recommended',current(),h,[])['threads'],30)
+-            self.assertEqual(a['threads'],15)
++            self.assertEqual(p.load('Recommended',current(),h,[])['threads'],32)
++            self.assertEqual(a['threads'],16)
+             p.save('My work',{'threads':6},headroom_pct=25)
+             p.select('Recommended'); p.select('My work')
+             self.assertEqual(Presets(d).selected,'My work')

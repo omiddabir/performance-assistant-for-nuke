@@ -1,6 +1,7 @@
 """Coupled planning ceilings. These are budgets, never performance guarantees."""
 import math
 from .specs import BY_KEY
+from .tuning import VRAM_RESERVE_FRACTION, VRAM_RESERVE_MIN_GIB
 
 
 RAM_GROUP = ('comp_pct', 'timeline_pct', 'workers', 'frame_server')
@@ -53,7 +54,7 @@ def ceilings(hw, values):
     def put(k, value, reason):
         if value is not None and math.isfinite(value):
             out[k] = (max(0, min(BY_KEY[k].high, math.floor(value * 100 + 1e-9) / 100)), reason)
-    put('frame_timeout', 10, 'Normal Preferences slider range; timeout is not a hardware capacity')
+    put('frame_timeout', BY_KEY['frame_timeout'].high, 'Preferences range, not a hardware limit; native clamping is checked on Apply')
     put('blink_pct', 50, 'Conservative Blink cache ceiling')
     cpus = max(1, int(hw.get('logical_cpus') or 1))
     put('threads', cpus, 'Available logical CPUs')
@@ -66,9 +67,6 @@ def ceilings(hw, values):
         put('timeline_pct', values.get('timeline_pct', 5) + spare / ledger['ram'] * 100,
             'Shared RAM allowance after OS, processing, comp cache and workers')
         worker_max = min(cpus, max(0, math.floor(ledger['worker_count'] + spare / ledger['peak'] + 1e-10)))
-        available = hw.get('available_gb')
-        if available is not None and math.isfinite(available):
-            worker_max = min(worker_max, max(0, math.floor(available / ledger['peak'])))
     else:
         for key in ('comp_pct', 'timeline_pct'):
             out[key] = (None, 'System RAM unknown; increases are blocked')
@@ -78,8 +76,8 @@ def ceilings(hw, values):
         else 'unconfirmed estimate; measure one worker before allowing more than one')
     vram = gpu_vram(values.get('gpu', ''), hw)
     if positive(vram):
-        put('texture_mb', math.floor(vram * 1024 * max(0, .8 - (0 if values.get('blink_disabled') else values.get('blink_pct', 0) / 100))), 'Shared VRAM budget; 20% retained for display and processing')
-        put('blink_pct', min(50, max(0, 80 - values.get('texture_mb', 0) / (vram * 1024) * 100)), 'Shared VRAM budget; 20% retained for display and processing')
+        put('texture_mb', math.floor(max(0, vram - max(vram * VRAM_RESERVE_FRACTION, VRAM_RESERVE_MIN_GIB) - (0 if values.get('blink_disabled') else vram * values.get('blink_pct', 0) / 100)) * 1024), 'Shared VRAM budget; at least 20% or 2 GiB retained for display and processing')
+        put('blink_pct', min(50, max(0, 100 * (1 - max(VRAM_RESERVE_FRACTION, VRAM_RESERVE_MIN_GIB / vram)) - values.get('texture_mb', 0) / (vram * 1024) * 100)), 'Shared VRAM budget; at least 20% or 2 GiB retained for display and processing')
     else:
         out['texture_mb'] = (None, 'Dedicated VRAM unknown; verify manually')
         out['blink_pct'] = (None, 'Dedicated VRAM unknown; verify manually')

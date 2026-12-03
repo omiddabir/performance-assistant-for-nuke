@@ -56,3 +56,24 @@ Playback cache size is the independent timeline Viewer cache, unlike comp playba
 https://learn.foundry.com/nuke/17.0v2/content/misc/available_preferences_studio.html
 No authoritative read/write mapping for that timeline setting was found. This
 release extends read-only diagnostics and does not invent one.
+
+
+## 0.6.1 range and policy review
+
+Reviewed 2026-11-17 against the [Foundry 15.1 Preferences reference](https://learn.foundry.com/nuke/15.1/content/misc/available_preferences_studio.html).
+Blink's 40% baseline is documented. The page describes playback/paint as shares of
+comp cache, and frame timeout as minutes; it does not establish hard typed-value
+clamping for these controls. No licensed Nuke runtime is available here to verify
+clamping. Therefore the panel leaves out-of-range typed values visible, checks the
+existing catalogue ranges on Apply, and retains the native write/readback rejection
+check. The existing catalogue supports timeout 1–120 minutes and playback/paint
+1–100 percent; these are tool-supported Preferences ranges, not certified native
+hard bounds. The former additional 10-minute planning ceiling is removed.
+
+Recommended policy factors live in tuning.py. For two writable RAM cache peers,
+both solve x = f*(pool-y), y = f*(pool-x), giving x=y=f*pool/(1+f), before the
+other-programs reduction. Here pool excludes OS/processing reserves and configured
+workers. If timeline is not mapped, its existing/default 5% allowance remains.
+This simultaneous solution avoids calculating independent competing ceilings.
+Headroom scales the baseline down without spending memory released by another
+scaled cache. Small-card VRAM reserve is max(20% of VRAM, 2 GiB).

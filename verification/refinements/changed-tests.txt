@@ -1,0 +1,13 @@
+tests/test_core.py::test_budgets_not_maxima
+tests/test_presets.py::test_defaults_and_user_snapshot
+tests/test_presets.py::test_focused_exposes_all_cpu_on_small_and_large_systems
+tests/test_presets.py::test_focused_does_not_max_out_blink
+tests/test_ui_qt.py::test_user_auto_disabled_and_focused_full_threads
+tests/test_ui_qt.py::test_hardware_readonly_precise_and_auto_no_confirmation
+tests/test_ui_qt.py::test_worker_confirmation_requires_edit_and_survives_save
+tests/test_ui_qt.py::test_recommended_recalculates_and_headroom_scales
+tests/test_v040.py::test_delete_keeps_unsaved_builtin_default
+tests/test_v061.py::test_exact_95_percent_rules_and_shared_ram_solution (renamed)
+tests/test_v061.py::test_small_and_large_vram_floor_and_unknown
+tests/test_v061.py::test_headroom_and_factor_sweep
+tests/test_v061.py::test_protected_recalculation_custom_selection_and_delete

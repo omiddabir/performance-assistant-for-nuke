@@ -63,11 +63,11 @@ class FakeNuke:
 class PolicyTests(unittest.TestCase):
     def test_budgets_not_maxima(self):
         v, why = recommendations(hardware(), current(), [current()['gpu']])
-        self.assertLess(v['threads'], 16)
+        self.assertEqual(v['threads'], 16)
         self.assertLess(v['comp_pct'], 90)
         self.assertEqual(v['workers'], 1)
         self.assertTrue(all(why[k] for k in v))
-        self.assertLessEqual(v['disk_gb'] + v['paint_disk_gb'], 150)
+        self.assertLessEqual(v['disk_gb'] + v['paint_disk_gb'], .95 * (400 - 100) * 1024**3 / 1e9)
     def test_locked_fields_never_changed(self):
         v, _ = recommendations(hardware(), current(), [current()['gpu']], locks=list(current()))
         self.assertEqual(v, {})

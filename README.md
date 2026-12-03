@@ -4,7 +4,7 @@
 
 Configure Nuke for the workstation you’re using. Performance Assistant reads your CPU, RAM, GPU memory and free cache space, then shows the proposed changes alongside Nuke’s current settings. Everything runs locally.
 
-**0.6.0-preview** · Maintainer: Omid Dabirsiaghi · [Download the install ZIP](https://github.com/omiddabir/performance-assistant-for-nuke/raw/refs/heads/main/archives/Nuke_Performance_Assistant_v0.6.0_preview.zip)
+**0.6.1-preview** · Maintainer: Omid Dabirsiaghi · [Install ZIP for this preview: 0.6.1](https://github.com/omiddabir/performance-assistant-for-nuke/raw/refs/heads/main/archives/Nuke_Performance_Assistant_v0.6.1_preview.zip)
 
 ## Install
 
@@ -22,14 +22,18 @@ To update an existing installation, close Nuke and replace the plugin folder. Yo
 
 ## Choose a preset
 
-- **Shared** reserves resources for other applications working alongside Nuke.
-- **Comp focused** makes all available logical CPU threads available to Nuke and recommends larger cache budgets.
-- **User preset** and custom presets let you choose and save your own settings.
+- **Recommended** recalculates suggestions from the detected computer. It cannot be renamed, deleted or overwritten.
+- **New / Save preset / Manage** create, save, rename and delete your own local presets. Saving Recommended asks for a new name.
+- Previously saved Shared, Comp focused and User preset profiles migrate to **My <old name> (migrated)**, keeping their values.
 
-**Auto configure** works in Shared and Comp focused. Review its suggestions, edit any values, then choose **Apply** to save them in Nuke. **Save preset** saves the profile separately. Stop active renders before applying changes and restart Nuke if prompted.
+The dialog scans on opening and displays Nuke's current values. Choose **Auto configure** in Recommended to prepare suggestions, or select a custom preset to load it. **Leave free for other programs (%)** reduces Recommended CPU, memory and disk suggestions; it does not reserve resources in the operating system. Auto configure never applies settings.
+
+**Apply** saves to Nuke; **Save preset** saves your profile separately. **Restore** lets you choose a dated copy and compare values before confirmation. The tool keeps the newest 20 setting copies and 20 older whole-file backup folders in its own storage; Restore changes only mapped settings. Stop active renders before applying and restart Nuke if prompted.
+
+At zero extra headroom, Recommended uses all usable logical CPUs and the whole MiB texture ceiling at 40% Blink. Joint RAM cache targets and the shared disk budget use 95% of their limits; disk is split 75/25. Extra headroom reduces threads, texture, RAM cache and disk; Blink stays at 40%. Playback and paint each use up to 100% of the same comp cache, without another RAM allocation. GPU planning leaves at least 20% or 2 GiB for other use. These are estimates, not measured optimal settings. Worker RAM must be confirmed before allowing multiple workers. Insufficient free RAM now is a separate warning, not a change to the computer's capacity.
 
 ## Compatibility and feedback
 
-The author tested UI launch and saving settings into Preferences on Windows with Nuke 15.1 and 17.1. All other versions are untested. Nuke 13 support is not claimed. No performance improvement is claimed. The independent timeline playback cache is configured in Nuke Preferences on builds without a verified mapping.
+Nuke 17.1 (Windows): 0.6.1-preview tested by the author: UI launches, Auto configure, Apply and Restore. Nuke 15.1 (Windows): earlier previews only; UI launches and settings save into Preferences. All other versions: Untested. Nuke 13 support is not claimed. No performance improvement is claimed. The independent timeline playback cache is configured in Nuke Preferences on builds without a verified mapping.
 
 For feedback, include your Nuke version, operating system, selected preset, and expected and observed values. Diagnostics redact user and computer names, identifying folder paths and GPU UUIDs, and omit the full Preferences list. Hardware models, OS, Nuke version and setting values remain included. See the [compatibility notes](docs/COMPATIBILITY.md) and [MIT license](LICENSE).

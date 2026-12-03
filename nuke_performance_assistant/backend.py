@@ -5,6 +5,7 @@ from pathlib import Path
 from .environment import env_has
 from .specs import SPECS, BY_KEY, discover
 from .storage import Store
+from . import __version__
 from .hardware import disk_info
 from .policy import validate
 from .presentation import equivalent
@@ -120,9 +121,9 @@ class Controller:
         effective_hw = dict(hw)
         path = self.cache_path(proposed.get('cache_path'))
         effective_hw['disk'] = disk_info(path)
-        errors, warnings = validate(proposed, now, effective_hw, self.devices())
+        errors, warnings = validate(proposed, now, effective_hw, self.devices(), restoring=restoring)
         if not errors:
-            checked = {k: v for k, v in proposed.items() if k in RAM_GROUP} if restoring else proposed
+            checked = dict(now, **proposed) if restoring else proposed
             limit_messages = check_limits(checked, now, effective_hw)
             if restoring:
                 warnings.extend(limit_messages)
@@ -138,7 +139,7 @@ class Controller:
                 errors.append('Choose an existing, writable absolute cache directory. New Tcl expressions are not accepted.')
         return errors, warnings
 
-    def apply(self, proposed, hw, locks, mode, warnings_accepted=False, restoring=False):
+    def apply(self, proposed, hw, locks, mode, warnings_accepted=False, restoring=False, backup_restore=False):
         if getattr(self.nuke, 'executing', lambda: False)():
             raise RuntimeError('Wait for rendering to finish before changing performance settings.')
         now = self.current()
@@ -160,8 +161,9 @@ class Controller:
         if 'threads' in changed:
             saved['threads'] = proposed['threads']
         if restoring:
-            saved['threads'] = self.state.get('previous_threads')
+            saved['threads'] = proposed.get('threads', now.get('threads', self.state.get('threads'))) if backup_restore else self.state.get('previous_threads')
             saved['previous'] = {}
+        self.store.save_settings(now, __version__, version_key(self.nuke))
         external = 'workers' in changed and self.mapping.get('workers', (None, None))[1] is self.worker_setting and self.worker_setting is not None
         if external:
             saved['frame_transaction'] = self.frame_transaction.begin(now['workers'], changed['workers'])
@@ -191,7 +193,7 @@ class Controller:
 
     def diagnostic(self):
         from .frame_diagnostic import setting_candidates, playback_diagnostic
-        return {'tool': '0.6.0-preview', 'nuke': version_key(self.nuke),
+        return {'tool': '0.6.1-preview', 'nuke': version_key(self.nuke),
                 'mappings': {key: {'name': name, 'class': knob.Class(), 'label': knob.label()}
                              for key, (name, knob) in self.mapping.items()},
                 'unavailable': self.unavailable,

@@ -1,0 +1,2 @@
+Patch applied cleanly to merged main 30928af; 21 changed/new files match byte-for-byte; Python 3.7 grammar checks pass.
+Patch SHA256: 0329ce612d583d1933bf99f408219a2cbc143248a81d9c0b9c8fd050ea7e06fe

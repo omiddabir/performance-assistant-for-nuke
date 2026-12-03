@@ -1,0 +1,2 @@
+ZIP: 43 files; byte-for-byte match to source; missing=0 extra=0 different=0. CRC passed. Excludes .git, verification and archives (no recursive ZIP).
+SHA256: e380dc3a6c35e5f01fe282412c13f931bb60d56c2927f2e203c754714a0c1263
