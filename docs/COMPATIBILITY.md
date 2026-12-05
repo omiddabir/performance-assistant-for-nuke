@@ -1,11 +1,13 @@
-# 0.6.1-preview compatibility
+# 0.6.2-preview compatibility
+
+Nuke 17.1 (Windows): 0.6.2-preview tested by the author: UI, Auto configure, Apply, Restore and confirmation dialogs.
 
 Nuke 17.1 (Windows): 0.6.1-preview tested by the author: UI launches, Auto configure, Apply and Restore.
 
 | Nuke version | Author testing |
 | --- | --- |
 | 15.1 (Windows) | Earlier previews only: UI launches; settings save into Preferences |
-| 17.1 (Windows) | 0.6.1-preview: UI launches, Auto configure, Apply and Restore |
+| 17.1 (Windows) | 0.6.2-preview: UI, Auto configure, Apply, Restore and confirmation dialogs |
 | All other versions | Untested |
 
 No Nuke 13 support is claimed. No performance improvement is claimed.

@@ -4,7 +4,7 @@
 
 Configure Nuke for the workstation you’re using. Performance Assistant reads your CPU, RAM, GPU memory and free cache space, then shows the proposed changes alongside Nuke’s current settings. Everything runs locally.
 
-**0.6.1-preview** · Maintainer: Omid Dabirsiaghi · [Install ZIP for this preview: 0.6.1](https://github.com/omiddabir/performance-assistant-for-nuke/raw/refs/heads/main/archives/Nuke_Performance_Assistant_v0.6.1_preview.zip)
+**0.6.2-preview** · Maintainer: Omid Dabirsiaghi · [Install ZIP](https://github.com/omiddabir/performance-assistant-for-nuke/raw/refs/heads/main/archives/Nuke_Performance_Assistant_v0.6.2_preview.zip)
 
 ## Install
 
@@ -32,8 +32,12 @@ The dialog scans on opening and displays Nuke's current values. Choose **Auto co
 
 At zero extra headroom, Recommended uses all usable logical CPUs and the whole MiB texture ceiling at 40% Blink. Joint RAM cache targets and the shared disk budget use 95% of their limits; disk is split 75/25. Extra headroom reduces threads, texture, RAM cache and disk; Blink stays at 40%. Playback and paint each use up to 100% of the same comp cache, without another RAM allocation. GPU planning leaves at least 20% or 2 GiB for other use. These are estimates, not measured optimal settings. Worker RAM must be confirmed before allowing multiple workers. Insufficient free RAM now is a separate warning, not a change to the computer's capacity.
 
+0.6.2-preview adds a pending-changes table, clearer limit explanations and table confirmations for Apply and Restore.
+
 ## Compatibility and feedback
+
+Nuke 17.1 (Windows): 0.6.2-preview tested by the author: UI, Auto configure, Apply, Restore and confirmation dialogs. Automated widget tests use PySide6 only; PySide2 is untested.
 
 Nuke 17.1 (Windows): 0.6.1-preview tested by the author: UI launches, Auto configure, Apply and Restore. Nuke 15.1 (Windows): earlier previews only; UI launches and settings save into Preferences. All other versions: Untested. Nuke 13 support is not claimed. No performance improvement is claimed. The independent timeline playback cache is configured in Nuke Preferences on builds without a verified mapping.
 
-For feedback, include your Nuke version, operating system, selected preset, and expected and observed values. Diagnostics redact user and computer names, identifying folder paths and GPU UUIDs, and omit the full Preferences list. Hardware models, OS, Nuke version and setting values remain included. See the [compatibility notes](docs/COMPATIBILITY.md) and [MIT license](LICENSE).
+Diagnostics redact user and computer names, identifying folder paths and GPU UUIDs, and omit the full Preferences list. Hardware models, OS, Nuke version and setting values remain included. See the [compatibility notes](docs/COMPATIBILITY.md) and [MIT license](LICENSE).
