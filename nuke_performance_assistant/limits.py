@@ -49,13 +49,13 @@ def disk_budget(hw):
 
 def ceilings(hw, values):
     from .policy import gpu_vram
-    out = {k: (s.high, 'Percentage/application planning range') for k, s in BY_KEY.items()
+    out = {k: (s.high, 'Supported percentage range') for k, s in BY_KEY.items()
            if s.kind in ('int', 'float')}
     def put(k, value, reason):
         if value is not None and math.isfinite(value):
             out[k] = (max(0, min(BY_KEY[k].high, math.floor(value * 100 + 1e-9) / 100)), reason)
-    put('frame_timeout', BY_KEY['frame_timeout'].high, 'Preferences range, not a hardware limit; native clamping is checked on Apply')
-    put('blink_pct', 50, 'Conservative Blink cache ceiling')
+    put('frame_timeout', BY_KEY['frame_timeout'].high, 'Preferences range, not a hardware limit; Nuke clamping is checked on Apply')
+    put('blink_pct', 50, 'Blink cache limit')
     cpus = max(1, int(hw.get('logical_cpus') or 1))
     put('threads', cpus, 'Available logical CPUs')
     ledger = ram_budget(hw, values)
@@ -76,8 +76,8 @@ def ceilings(hw, values):
         else 'unconfirmed estimate; measure one worker before allowing more than one')
     vram = gpu_vram(values.get('gpu', ''), hw)
     if positive(vram):
-        put('texture_mb', math.floor(max(0, vram - max(vram * VRAM_RESERVE_FRACTION, VRAM_RESERVE_MIN_GIB) - (0 if values.get('blink_disabled') else vram * values.get('blink_pct', 0) / 100)) * 1024), 'Shared VRAM budget; at least 20% or 2 GiB retained for display and processing')
-        put('blink_pct', min(50, max(0, 100 * (1 - max(VRAM_RESERVE_FRACTION, VRAM_RESERVE_MIN_GIB / vram)) - values.get('texture_mb', 0) / (vram * 1024) * 100)), 'Shared VRAM budget; at least 20% or 2 GiB retained for display and processing')
+        put('texture_mb', math.floor(max(0, vram - max(vram * VRAM_RESERVE_FRACTION, VRAM_RESERVE_MIN_GIB) - (0 if values.get('blink_disabled') else vram * values.get('blink_pct', 0) / 100)) * 1024), 'Shared graphics memory allowance; at least 20% or 2 GiB retained for display and processing')
+        put('blink_pct', min(50, max(0, 100 * (1 - max(VRAM_RESERVE_FRACTION, VRAM_RESERVE_MIN_GIB / vram)) - values.get('texture_mb', 0) / (vram * 1024) * 100)), 'Shared graphics memory allowance; at least 20% or 2 GiB retained for display and processing')
     else:
         out['texture_mb'] = (None, 'Dedicated VRAM unknown; verify manually')
         out['blink_pct'] = (None, 'Dedicated VRAM unknown; verify manually')
@@ -105,21 +105,21 @@ def check_limits(changed, current, hw):
             if key == 'blink_pct' and values.get('blink_disabled'): continue
             maximum, reason = limits[key]
             if maximum is not None and values[key] > maximum + .0001:
-                errors.append('{} exceeds budget max {:g}. {}'.format(BY_KEY[key].title, maximum, reason))
+                errors.append('{} exceeds the safe maximum of {:g}. {}. Available resources may be exceeded. What you can do: lower this setting.'.format(BY_KEY[key].title, maximum, reason.rstrip('.')))
     if {'disk_gb', 'paint_disk_gb', 'cache_path'}.intersection(changed):
         maximum = limits['disk_gb'][0]
         combined = values.get('disk_gb', 0) + values.get('paint_disk_gb', 0)
         if maximum is not None and combined > maximum + .0001:
-            errors.append('Combined disk caches: {:g} GB requested, {:g} GB available after reserve.'.format(combined, maximum))
+            errors.append('The two disk caches allow {:g} GB, but only {:g} GB remains after keeping space free. The drive could run out of space. What you can do: lower either disk cache.'.format(combined, maximum))
     if set(RAM_GROUP).intersection(changed):
         ledger = ram_budget(hw, values)
         if ledger['known'] and ledger['remaining'] < -1e-8:
-            errors.append('Combined RAM budget exceeds physical RAM: {:.2f} GiB requested / {:.2f} GiB available (OS + processing + comp + timeline + workers).'.format(ledger['used'], ledger['ram']))
+            errors.append('The memory plan needs {:.2f} GiB, but this computer has {:.2f} GiB. This includes the system, processing, both memory caches and workers. Running out of memory can interrupt work. What you can do: lower the comp cache or use fewer workers.'.format(ledger['used'], ledger['ram']))
         if not ledger['known']:
             for key in ('comp_pct', 'timeline_pct', 'workers'):
                 if values.get(key, 0) > current.get(key, 0):
-                    errors.append('System RAM unknown; cannot increase ' + key)
+                    errors.append('System RAM is unknown; {} cannot be increased safely. What you can do: scan the computer again.'.format(BY_KEY[key].title))
     for key in ('texture_mb', 'blink_pct', 'disk_gb', 'paint_disk_gb'):
         if key in changed and limits[key][0] is None and values[key] > current.get(key, 0):
-            errors.append('Capacity unknown; cannot increase ' + key)
+            errors.append('Available capacity is unknown; {} cannot be increased safely. What you can do: scan the computer again.'.format(BY_KEY[key].title))
     return errors

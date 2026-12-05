@@ -19,7 +19,7 @@ class CoupledRamTests(unittest.TestCase):
         c = current(); c.update(comp_pct=75, timeline_pct=5, workers=8)
         for changed in ({'comp_pct':75}, {'workers':8}, {'frame_server':True}):
             errors = check_limits(changed, c, h)
-            self.assertTrue(any('Combined RAM' in e for e in errors), errors)
+            self.assertTrue(any('The memory plan needs' in e for e in errors), errors)
         self.assertLess(ceilings(h,c)['comp_pct'][0],75)
         self.assertLess(ceilings(h,c)['workers'][0],8)
 
@@ -49,13 +49,13 @@ class CoupledRamTests(unittest.TestCase):
             n=FakeNuke(); control=Controller(n)
             h=hardware(); h.update(ram_gb=128,worker_ram_gb=8,worker_ram_confirmed=True)
             previous={'comp_pct':75,'workers':8}
-            with self.assertRaisesRegex(ValueError,'Combined RAM'):
+            with self.assertRaisesRegex(ValueError,'The memory plan needs'):
                 control.apply(previous,h,[],'Comp focused',warnings_accepted=True)
             self.assertEqual(control.current()['workers'],1)
             self.assertFalse(control.store.native.exists())
             errors,warnings=control.check(previous,h,restoring=True)
             self.assertFalse(errors)
-            self.assertTrue(any('192.00 GiB requested / 128.00 GiB available' in w for w in warnings))
+            self.assertTrue(any('192.00 GiB, but this computer has 128.00 GiB' in w for w in warnings))
             with self.assertRaisesRegex(ValueError,'Review warnings before applying'):
                 control.apply(previous,h,[],'Comp focused',restoring=True)
             self.assertFalse(control.store.native.exists())
@@ -210,11 +210,11 @@ class InvariantSweepTests(unittest.TestCase):
                 is_over=used>ram+1e-8
                 errors,warnings=control.check(previous,h,restoring=True)
                 self.assertFalse(errors)
-                ram_warnings=[w for w in warnings if w.startswith('Combined RAM budget')]
+                ram_warnings=[w for w in warnings if w.startswith('The memory plan needs')]
                 self.assertEqual(bool(ram_warnings),is_over)
                 if is_over:
                     over+=1
-                    self.assertIn('{:.2f} GiB requested / {:.2f} GiB available'.format(used,ram),ram_warnings[0])
+                    self.assertIn('{:.2f} GiB, but this computer has {:.2f} GiB'.format(used,ram),ram_warnings[0])
                 if warnings:
                     before=control.current()
                     with self.assertRaisesRegex(ValueError,'Review warnings before applying'):

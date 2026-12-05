@@ -24,15 +24,15 @@ def blocked_message(group, hw):
             reserve = max(20., total * .1)
             if free < reserve:
                 return ('The cache drive has {:.2f} GB free, below the {:.2f} GB reserve. '
-                        'Free some space or move the cache folder.').format(free*scale, reserve*scale)
+                        'The drive could run out of space. What you can do: free space or move the cache folder.').format(free*scale, reserve*scale)
             return ('The cache settings do not fit the remaining {:.2f} GB. '
-                    'Lower both disk caches or move the cache folder.').format(max(0.,free-reserve)*scale)
-        return 'The cache drive capacity is unknown. Choose an accessible cache folder and scan again.'
+                    'The drive could run out of space. What you can do: lower either disk cache.').format(max(0.,free-reserve)*scale)
+        return 'The cache drive capacity is unknown. Safe disk sizes cannot be checked. What you can do: choose an accessible cache folder.'
     return {
-        'ram': 'The memory settings cannot be confirmed as safe. Lower the comp cache or use fewer workers; check the worker memory estimate.',
-        'gpu': 'The graphics memory settings cannot be confirmed as safe. Lower the texture and Blink caches or select a device with known memory.',
-        'cpu': 'The thread setting cannot be confirmed as safe. Scan the computer again and lower the thread count.',
-        'shape': 'The cache shares must be between 0 and 100 percent. Enter a percentage within that range.',
+        'ram': 'The memory settings cannot be confirmed as safe. Work could run out of memory. What you can do: lower the comp cache.',
+        'gpu': 'The graphics memory settings cannot be confirmed as safe. GPU processing could run out of memory. What you can do: lower the GPU caches.',
+        'cpu': 'The thread setting cannot be confirmed as safe. It may exceed available CPUs. What you can do: scan the computer again.',
+        'shape': 'The cache shares must be between 0 and 100 percent. These values are percentages of one cache. What you can do: enter a value in that range.',
     }[group]
 
 
@@ -151,7 +151,7 @@ def recommendations(hw, current, devices, mode='Recommended', locks=(), headroom
     # A machine unable to fit even the base OS/processing reserves has no useful
     # complete operating configuration, irrespective of its peripheral capacities.
     if ledger['known'] and ledger['os_reserve'] + ledger['processing_reserve'] > ledger['ram']:
-        message = 'This computer cannot fit the minimum system memory reserves. Use a computer with more RAM.'
+        message = 'This computer cannot fit the minimum system memory allowance. There is no room for safe cache suggestions. What you can do: use a computer with more RAM.'
         blocked = {g: message for g, keys in PROPOSAL_GROUPS.items() if any(k in current for k in keys)}
         values = {}
     if blocked:
@@ -171,44 +171,44 @@ def validate(values, current, hw, devices, restoring=False):
             continue
         if spec.kind in ('int', 'float'):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-                errors.append(spec.title + ': expected a finite number.')
+                errors.append(spec.title + ': expected a finite number. Nuke cannot use this value. What you can do: enter a number in the shown range.')
             elif not spec.low <= value <= spec.high or (spec.kind == 'int' and value != int(value)):
-                errors.append(spec.title + ': value outside the supported range.')
+                errors.append(spec.title + ': value outside the supported range. Nuke settings cannot be saved safely. What you can do: enter a value in the shown range.')
         elif spec.kind == 'enum' and value not in devices:
-            errors.append('GPU is no longer offered by this Nuke build.')
+            errors.append('GPU is no longer offered by this Nuke build. This device cannot be selected. What you can do: choose a listed GPU.')
         elif spec.kind == 'bool' and not isinstance(value, bool):
-            errors.append(spec.title + ': expected true/false.')
+            errors.append(spec.title + ': expected true/false. Nuke cannot use this switch value. What you can do: select or clear the checkbox.')
     if errors:
         return errors, warnings
     if merged.get('threads', 1) > hw.get('logical_cpus', 1):
-        errors.append('Compute thread limit exceeds detected/entered logical CPUs.')
+        errors.append('Compute thread limit exceeds the detected logical CPUs. More threads may slow work. What you can do: lower the thread count.')
     if merged.get('workers', 1) > 1:
-        warnings.append('Multiple Frame Server processes can multiply RAM and VRAM consumption. Test on a representative comp.')
+        warnings.append('Multiple Frame Server workers each need memory. Together they could run out of RAM or GPU memory. What you can do: test one worker on a representative shot.')
     if merged.get('comp_pct', 0) + merged.get('timeline_pct', 0) > 80:
-        warnings.append('Combined comp/timeline cache budgets leave little system headroom.')
+        warnings.append('Comp and timeline caches together allow over 80% of RAM. Other processing also needs memory. What you can do: lower either memory cache.')
     if merged.get('comp_pct', 0) >= 80:
-        warnings.append('Comp cache is not a total RAM cap; plugins and nodes allocate additional memory.')
+        warnings.append('Comp cache does not limit all Nuke memory use. Nodes and plugins need additional memory. What you can do: leave RAM free for processing.')
     available = hw.get('available_gb')
     peak = hw.get('worker_ram_gb', 8.)
     if isinstance(available, (int, float)) and math.isfinite(available) and available >= 0 and isinstance(peak, (int, float)) and math.isfinite(peak) and peak > 0:
         needed = merged.get('workers', 0) * peak
         if needed > available:
-            warnings.append('Only {:.2f} GB free right now. Workers may need {:.2f} GB. Close other programs before rendering.'.format(available, needed))
+            warnings.append('Only {:.2f} GB free right now. Workers may need {:.2f} GB and could run out of memory. What you can do: close other programs before rendering.'.format(available, needed))
     free = hw.get('disk', {}).get('free_gb')
     if any(k in values for k in ('disk_gb', 'paint_disk_gb')):
         if free is None:
-            errors.append('Cannot check free space for the selected cache directory.')
+            errors.append('Free space cannot be checked for the cache folder. Safe disk sizes cannot be checked. What you can do: choose an accessible cache folder.')
         elif merged.get('disk_gb', 0) + merged.get('paint_disk_gb', 0) > free * (1024 ** 3 / 1e9) * 0.8:
-            warnings.append('Combined disk-cache limits exceed 80% of currently free space; existing cache occupancy is not measured.')
+            warnings.append('The disk caches allow over 80% of currently free space. Existing cache use is not measured, so the drive could fill. What you can do: lower either disk cache.')
     vram = gpu_vram(merged.get('gpu', ''), hw)
     if any(k in values for k in ('texture_mb', 'blink_pct')):
         if vram:
             if merged.get('texture_mb', 0) / 1024 > vram * 0.8:
-                errors.append('Texture cache alone exceeds 80% of dedicated VRAM.')
+                errors.append('Texture cache alone exceeds 80% of graphics memory. Display and processing also need memory. What you can do: lower the texture cache.')
             if merged.get('texture_mb', 0) / 1024 + vram * merged.get('blink_pct', 0) / 100 > vram * 0.8:
-                warnings.append('Combined GPU cache budgets leave little headroom for display and processing.')
+                warnings.append('Texture and Blink caches together allow over 80% of graphics memory. Display and processing also need memory. What you can do: lower either GPU cache.')
         else:
-            warnings.append('Dedicated VRAM is unknown for this device. GPU budgets require manual verification.')
+            warnings.append('No memory information for this GPU; GPU cache limits are not changed. Safe increases cannot be checked. What you can do: select a GPU with known memory.')
     if restoring:
         warnings.extend(errors)
         errors = []

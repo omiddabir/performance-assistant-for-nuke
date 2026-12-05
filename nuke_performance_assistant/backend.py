@@ -112,9 +112,9 @@ class Controller:
         cpus = hw.get('logical_cpus')
         ram = hw.get('ram_gb')
         if not isinstance(cpus, (int, float)) or not math.isfinite(cpus) or cpus < 1 or cpus != int(cpus):
-            return ['Enter a valid positive logical CPU count.'], []
+            return ['The detected CPU count is invalid. CPU limits cannot be checked. What you can do: scan the computer again.'], []
         if ram is not None and (not isinstance(ram, (int, float)) or not math.isfinite(ram) or ram <= 0):
-            return ['Enter valid system RAM, or zero for unknown.'], []
+            return ['The detected RAM amount is invalid. Memory limits cannot be checked. What you can do: scan the computer again.'], []
         for key in proposed:
             if key not in now:
                 raise ValueError('Unsupported setting: ' + key)
@@ -130,13 +130,13 @@ class Controller:
             else:
                 errors.extend(limit_messages)
         if 'disk_gb' in proposed and os.environ.get('NUKE_DISK_CACHE_GB'):
-            errors.append('NUKE_DISK_CACHE_GB controls the disk cache size in this session.')
+            errors.append('NUKE_DISK_CACHE_GB controls the disk cache size in this session. It overrides this setting. What you can do: keep the current disk size.')
         if 'cache_path' in proposed:
             if os.environ.get('NUKE_DISK_CACHE'):
-                errors.append('NUKE_DISK_CACHE controls the cache path in this session.')
+                errors.append('NUKE_DISK_CACHE controls the cache path in this session. It overrides this setting. What you can do: keep the current cache folder.')
             p = Path(path)
             if '[' in str(p) or not p.is_absolute() or not p.is_dir() or not os.access(str(p), os.W_OK):
-                errors.append('Choose an existing, writable absolute cache directory. New Tcl expressions are not accepted.')
+                errors.append('The cache folder is not an accessible writable location. Cache files cannot be saved there. What you can do: use Browse to choose an existing writable folder.')
         return errors, warnings
 
     def apply(self, proposed, hw, locks, mode, warnings_accepted=False, restoring=False, backup_restore=False):
@@ -193,7 +193,7 @@ class Controller:
 
     def diagnostic(self):
         from .frame_diagnostic import setting_candidates, playback_diagnostic
-        return {'tool': '0.6.1-preview', 'nuke': version_key(self.nuke),
+        return {'tool': '0.6.2-preview', 'nuke': version_key(self.nuke),
                 'mappings': {key: {'name': name, 'class': knob.Class(), 'label': knob.label()}
                              for key, (name, knob) in self.mapping.items()},
                 'unavailable': self.unavailable,

@@ -28,6 +28,8 @@ class QtPanelTests(unittest.TestCase):
         h = hardware(); h.update(os='Windows', cpu='Test CPU', physical_cores=8, warnings=[])
         with patch.object(self.ui, 'detect', return_value=h): self.panel = self.ui.AssistantPanel()
         self.addCleanup(self.panel.deleteLater)
+        confirmation = patch.object(self.ui, 'confirm_apply', side_effect=lambda *args: self.nuke.ask('Confirm apply'))
+        confirmation.start(); self.addCleanup(confirmation.stop)
     def drain(self): self.app.processEvents()
     def test_compact_tabs_footer_and_tooltips(self):
         self.assertEqual([self.panel.tabs.tabText(i) for i in range(self.panel.tabs.count())], ['Home','CPU','GPU','Cache','Frame Server'])
@@ -107,7 +109,7 @@ class QtPanelTests(unittest.TestCase):
             self.panel._export()
         dialog.setAcceptMode.assert_called_once_with(cls.AcceptSave)
         dialog.setDefaultSuffix.assert_called_once_with('json')
-        self.assertEqual(json.loads(target.read_text())['tool'], '0.6.1-preview')
+        self.assertEqual(json.loads(target.read_text())['tool'], '0.6.2-preview')
         self.assertFalse(self.panel.control.store.native.exists())
 
     def test_diagnostic_cancel_does_not_write(self):
@@ -212,10 +214,10 @@ class QtPanelTests(unittest.TestCase):
         self.panel._put({'comp_pct':75,'workers':8})
         self.panel._refresh_review()
         self.assertFalse(self.panel.apply_button.isEnabled())
-        self.assertIn('Combined RAM',self.panel.review.toPlainText())
+        self.assertIn('The memory plan needs',self.panel.block_explanation.text())
         self.panel._apply(close=True); self.drain()
         self.assertFalse(self.panel.control.store.native.exists())
-        self.assertIn('Combined RAM',self.messages[-1])
+        self.assertIn('The memory plan needs',self.messages[-1])
 
 
     def test_explicitly_retyping_default_can_confirm_it(self):
@@ -236,7 +238,7 @@ class QtPanelTests(unittest.TestCase):
                 self.panel._restore(); self.drain()
                 self.assertEqual(self.panel.control.current()['comp_pct'],40)
                 warnings = confirm.call_args[0][3]
-                self.assertTrue(any('Combined RAM' in w and '128.00' in w for w in warnings))
+                self.assertTrue(any('The memory plan needs' in w and '128.00' in w for w in warnings))
             with patch.object(self.ui, 'confirm_restore', return_value=True):
                 self.panel._restore(); self.drain()
                 self.assertEqual(self.panel.control.current()['comp_pct'],90)
@@ -442,3 +444,147 @@ class QtPanelTests(unittest.TestCase):
             self.assertEqual(panel._values(), draft)
             self.assertEqual(panel.control.current(), native)
             self.assertEqual(panel.recommended_status.text(), 'Current settings match Recommended.')
+
+    def test_pending_table_lists_only_changes_and_restart_note(self):
+        self.assertEqual(self.panel.review.rowCount(), 0)
+        self.panel._put({'threads': 5, 'workers': 2})
+        self.panel._refresh_review()
+        table = self.panel.review
+        self.assertEqual([table.horizontalHeaderItem(i).text() for i in range(4)], ['Setting', 'Now', 'After', 'Note'])
+        self.assertEqual(table.rowCount(), 2)
+        rows = {table.item(i, 0).text(): [table.item(i, j).text() for j in range(1, 4)] for i in range(table.rowCount())}
+        self.assertEqual(rows['Nuke compute threads'], ['16', '5', ''])
+        self.assertEqual(rows['Worker processes'][2], 'Restart Nuke needed')
+        self.assertEqual(table.editTriggers(), QtWidgets.QAbstractItemView.NoEditTriggers)
+
+    def test_disabled_apply_explains_ram_and_marks_affected_fields(self):
+        self.panel.hardware['ram_gb'] = 128
+        self.panel.worker_ram.setValue(9)
+        self.panel._put({'comp_pct': 75, 'workers': 8})
+        self.panel._refresh_review()
+        self.assertFalse(self.panel.apply_button.isEnabled())
+        self.assertIn('The memory plan needs 200.00 GiB', self.panel.block_explanation.text())
+        self.assertIn('What you can do:', self.panel.block_explanation.text())
+        for key in ('comp_pct', 'workers'):
+            self.assertEqual(self.panel.field_notes[key].text(), '⚠ Fix')
+            self.assertIn('128.00', self.panel.field_notes[key].toolTip())
+        self.panel._auto()
+        self.assertTrue(self.panel.apply_button.isEnabled())
+        self.assertEqual(self.panel.block_explanation.text(), '')
+
+    def test_confirmation_groups_causes_orders_errors_and_expands_after_three(self):
+        errors = ['The two disk caches allow 100 GB, but only 20 GB remains after keeping space free.']
+        warnings = ['Texture cache alone exceeds 80% of graphics memory.',
+                    'Texture and Blink caches together allow over 80% of graphics memory.',
+                    'Comp cache does not limit all Nuke memory use.',
+                    'Multiple Frame Server workers each need memory.',
+                    'Compute thread limit exceeds the detected logical CPUs.']
+        for restoring in (False, True):
+            d = self.ui.ConfirmationDialog(self.panel, {'threads':16}, {'threads':8}, warnings,
+                                           restoring=restoring, errors=errors)
+            self.addCleanup(d.deleteLater)
+            self.assertEqual(len(d.items), 5)
+            self.assertEqual(d.items[0]['severity'], 'error')
+            self.assertEqual(len(d.items[1]['messages']), 2)
+            self.assertEqual(sum(not label.isHidden() for label in d.message_labels), 3)
+            self.assertFalse(d.details.isHidden())
+            d.details.click()
+            self.assertTrue(all(not label.isHidden() for label in d.message_labels))
+            d.details.click()
+            self.assertEqual(sum(not label.isHidden() for label in d.message_labels), 3)
+
+    def test_real_apply_dialog_cancel_then_accept_preserves_explicit_confirmation(self):
+        self.panel._auto()
+        initial = self.panel.control.current()
+        from PySide6 import QtCore
+        def answer(accept):
+            def respond():
+                for widget in self.app.topLevelWidgets():
+                    if isinstance(widget, self.ui.ConfirmationDialog):
+                        self.assertGreater(widget.table.rowCount(), 0)
+                        widget.accept() if accept else widget.reject()
+            QtCore.QTimer.singleShot(0, respond)
+        # Bypass only the fixture's confirm_apply mock, exercising the real shared dialog.
+        for accept in (False, True):
+            dialog = self.ui.ConfirmationDialog(self.panel, initial, self.panel._values(), [])
+            answer(accept)
+            result = dialog.exec_()
+            self.assertEqual(result == QtWidgets.QDialog.Accepted, accept)
+            dialog.deleteLater()
+            with patch.object(self.ui, 'confirm_apply', return_value=accept):
+                self.panel._apply(); self.drain()
+            self.assertEqual(self.panel.control.store.native.exists(), accept)
+        self.assertNotEqual(self.panel.control.current(), initial)
+
+    def test_gpu_elision_keeps_device_identity_and_unknown_memory_message(self):
+        from test_native15 import fixture
+        self.nuke.prefs = fixture()
+        name = 'Synthetic graphics adapter ' + 'long model name ' * 15
+        self.nuke.prefs._knobs['selectedGPUDeviceIndex'].choices = [name]
+        self.nuke.prefs._knobs['selectedGPUDeviceIndex'].setValue(name)
+        with patch.object(self.ui, 'detect', return_value=self.panel.hardware):
+            panel = self.ui.AssistantPanel(); self.addCleanup(panel.deleteLater)
+        panel.show(); self.drain()
+        panel.resize(950, 700); self.drain()
+        self.assertEqual(panel.fields['gpu'].currentText(), name)
+        self.assertIn(name, panel.fields['gpu'].toolTip())
+        self.assertEqual(panel.hardware_labels['gpu'].toolTip(), name)
+        self.assertEqual(panel.gpu_note.text(), 'No memory information for this GPU; GPU cache limits are not changed.')
+        self.assertTrue(panel.isSizeGripEnabled())
+        panel.grab()  # Exercise both custom paint paths without changing the actual value.
+        panel.tabs.setCurrentIndex(2); panel.grab()
+        panel.reject()
+
+    def test_visible_ui_strings_and_generated_messages_have_no_banned_words(self):
+        import re
+        from nuke_performance_assistant.limits import ceilings, check_limits
+        from nuke_performance_assistant.policy import validate, recommendations
+        from nuke_performance_assistant.specs import SPECS
+        banned = re.compile(r'\b(ledger|invariant|fail-closed|heuristic|staged|native|budget|ceiling|snapshot)\b', re.I)
+        texts = [s.title for s in SPECS] + [s.help for s in SPECS]
+        # Scan source literals too, excluding documentation and internal identifiers.
+        import ast
+        from pathlib import Path
+        root = Path(self.ui.__file__).parent
+        for name in ('ui.py', 'specs.py', 'limits.py', 'policy.py', 'presentation.py', 'backend.py'):
+            tree = ast.parse((root / name).read_text())
+            docstrings = set()
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)) and node.body:
+                    first = node.body[0]
+                    if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                        docstrings.add(id(first.value))
+            texts.extend(node.value for node in ast.walk(tree)
+                         if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                         and id(node) not in docstrings)
+
+        for widget in self.panel.findChildren(QtWidgets.QWidget):
+            texts.append(widget.toolTip())
+            if isinstance(widget, (QtWidgets.QLabel, QtWidgets.QAbstractButton)):
+                texts.append(widget.text())
+        from test_core import current
+        for h in (hardware(), dict(hardware(), ram_gb=None, gpus=[], disk={})):
+            c = current(); v = dict(c, comp_pct=90, timeline_pct=80, workers=8, texture_mb=999999, disk_gb=999999)
+            texts.extend(reason for _, reason in ceilings(h, v).values())
+            texts.extend(check_limits(v, c, h))
+            errors, warnings = validate(v, c, h, [c['gpu']])
+            texts.extend(errors + warnings)
+            _, reasons = recommendations(h, c, [c['gpu']])
+            for value in reasons.values():
+                texts.extend(value.values() if isinstance(value, dict) else [value])
+        for text in texts: self.assertIsNone(banned.search(text), text)
+
+    def test_related_ram_maxima_are_one_confirmation_cause(self):
+        self.panel.hardware['ram_gb'] = 128
+        self.panel.worker_ram.setValue(9)
+        target = dict(self.panel.control.current(), comp_pct=75, workers=8)
+        errors, warnings = self.panel.control.check(target, self.panel._hw(), restoring=True)
+        self.assertFalse(errors)
+        from nuke_performance_assistant.presentation import review_messages
+        items = review_messages(errors, warnings)
+        ram = [item for item in items if 'comp_pct' in item['fields']]
+        self.assertEqual(len(ram), 1)
+        self.assertIn('200.00', ram[0]['text'])
+        self.assertIn('128.00', ram[0]['text'])
+        self.assertNotIn('exceeds the safe maximum', ram[0]['text'])
+        self.assertTrue({'comp_pct', 'workers'}.issubset(ram[0]['fields']))
