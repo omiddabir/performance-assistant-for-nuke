@@ -165,7 +165,7 @@ class BackupTests(unittest.TestCase):
             entries=self.c.store.setting_backups()
             self.assertEqual(entries[0]['values'],before)
             self.assertEqual(entries[0]['nuke_version'],'17.1')
-            self.assertEqual(entries[0]['tool_version'],'0.6.1-preview')
+            self.assertEqual(entries[0]['tool_version'],'0.6.2-preview')
             return real(key,value)
         with patch.object(self.c,'_set',side_effect=set_value):
             self.c.apply({'threads':8},hardware(),[],'Recommended',warnings_accepted=True)
@@ -231,7 +231,7 @@ class BackupTests(unittest.TestCase):
         h=hardware();h.update(logical_cpus=2,ram_gb=16,worker_ram_gb=8,worker_ram_confirmed=False)
         target={'threads':16,'comp_pct':90,'workers':8}
         errors,warnings=self.c.check(target,h,restoring=True)
-        self.assertFalse(errors);self.assertTrue(any('Combined RAM' in w for w in warnings))
+        self.assertFalse(errors);self.assertTrue(any('The memory plan needs' in w for w in warnings))
         with self.assertRaisesRegex(ValueError,'Review warnings'):self.c.apply(target,h,[],'Recommended',restoring=True)
         self.c.apply(target,h,[],'Recommended',restoring=True,warnings_accepted=True,backup_restore=True)
         self.assertEqual(self.c.current()['workers'],8)

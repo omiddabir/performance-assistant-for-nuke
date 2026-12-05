@@ -5,29 +5,63 @@ import math
 from datetime import datetime
 import nuke
 if nuke.NUKE_VERSION_MAJOR >= 16:
-    from PySide6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtGui, QtWidgets
 else:
-    from PySide2 import QtCore, QtWidgets
+    from PySide2 import QtCore, QtGui, QtWidgets
 from .backend import Controller
 from .hardware import detect, disk_info
 from .policy import recommendations, gpu_vram
 from .presets import Presets, NAMES
 from .specs import SPECS, normalized, BY_KEY
 from .limits import ceilings, check_limits
-from .presentation import format_value, change_summary, equivalent
+from .presentation import format_value, change_summary, equivalent, review_messages
+
+
+class ElidedLabel(QtWidgets.QLabel):
+    def setText(self, text):
+        self.full_text = text
+        self.setToolTip(text)
+        super(ElidedLabel, self).setText(text)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        text = self.fontMetrics().elidedText(getattr(self, 'full_text', ''), QtCore.Qt.ElideRight, self.width())
+        painter.drawText(self.rect(), QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, text)
+
+
+class ElidedComboBox(QtWidgets.QComboBox):
+    def __init__(self):
+        super(ElidedComboBox, self).__init__()
+        self.setMinimumContentsLength(12)
+        self.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+
+    def paintEvent(self, event):
+        painter = QtWidgets.QStylePainter(self)
+        option = QtWidgets.QStyleOptionComboBox()
+        self.initStyleOption(option)
+        rect = self.style().subControlRect(QtWidgets.QStyle.CC_ComboBox, option,
+                                          QtWidgets.QStyle.SC_ComboBoxEditField, self)
+        option.currentText = self.fontMetrics().elidedText(self.currentText(), QtCore.Qt.ElideRight, rect.width())
+        painter.drawComplexControl(QtWidgets.QStyle.CC_ComboBox, option)
+        painter.drawControl(QtWidgets.QStyle.CE_ComboBoxLabel, option)
 
 
 class AssistantPanel(QtWidgets.QDialog):
     def __init__(self, parent=None):
         super(AssistantPanel, self).__init__(parent)
-        self.setWindowTitle('Performance Assistant 0.6.1-preview')
-        self.resize(860, 640)
+        self.setWindowTitle('Performance Assistant 0.6.2-preview')
+        self.resize(1080, 760)
+        self.setSizeGripEnabled(True)
         self.control = Controller(nuke)
         self.presets = Presets(self.control.store.folder)
         self.hardware = detect(self.control.cache_path())
         self.scanned_at = datetime.now().strftime('%H:%M')
         self.fields, self.current_labels, self.drafts = {}, {}, {}
         self.max_labels = {}
+        self.field_notes = {}
         self.raw_values = {}
         self.worker_drafts = {}
         self.headroom_drafts = {}
@@ -49,9 +83,10 @@ class AssistantPanel(QtWidgets.QDialog):
         self.hardware_labels = {}
         grid = QtWidgets.QFormLayout()
         for key, title in [('cpu','CPU'), ('cores','Cores / threads'), ('ram','Usable RAM'), ('available','Available RAM at scan'), ('gpu','Selected device'), ('vram','Dedicated VRAM'), ('disk','Free cache disk')]:
-            label = QtWidgets.QLabel(); label.setTextFormat(QtCore.Qt.PlainText); label.setWordWrap(True)
+            label = ElidedLabel() if key == 'gpu' else QtWidgets.QLabel(); label.setTextFormat(QtCore.Qt.PlainText); label.setWordWrap(True)
             self.hardware_labels[key] = label; grid.addRow(title, label)
         system_layout.addLayout(grid)
+        system_layout.addWidget(QtWidgets.QLabel('GiB is the memory unit Windows shows as GB.'))
         home_layout.addWidget(system_box)
         row = QtWidgets.QHBoxLayout()
         row.addWidget(QtWidgets.QLabel('Preset'))
@@ -75,25 +110,24 @@ class AssistantPanel(QtWidgets.QDialog):
         self.recommended_status = QtWidgets.QLabel()
         home_layout.addWidget(self.recommended_status)
         row = QtWidgets.QHBoxLayout()
-        self.auto = self._button('Auto configure', 'Recalculate this preset from hardware; replaces staged edits.', self._auto)
+        self.auto = self._button('Auto configure', 'Recalculate this preset from hardware; replaces your unapplied edits.', self._auto)
         row.addWidget(self.auto)
-        row.addWidget(self._button('Scan system', 'Refresh detected hardware; leave staged values unchanged.', self._scan))
+        row.addWidget(self._button('Scan system', 'Refresh detected hardware; keep your unapplied values.', self._scan))
         row.addStretch()
         home_layout.addLayout(row)
         headroom_row = QtWidgets.QFormLayout()
         self.headroom = QtWidgets.QDoubleSpinBox(); self.headroom.setRange(0, 50); self.headroom.setDecimals(2)
         self.headroom.setValue(self.presets.headroom.get(self.current_name, 0))
-        self.headroom.setToolTip('Reduce Recommended CPU, memory and disk suggestions proportionally. This does not reserve resources in Windows.')
+        self.headroom.setToolTip('Reduce Recommended CPU, memory and disk suggestions proportionally. A high percentage leaves less for Nuke; a low percentage leaves less for other programs. This does not reserve resources in Windows.')
         headroom_row.addRow('Leave free for other programs (%)', self.headroom)
         home_layout.addLayout(headroom_row)
         self.worker_ram = QtWidgets.QDoubleSpinBox(); self.worker_ram.setRange(.25, 65536)
         self.worker_ram_confirmed = self.presets.confirmed.get(self.current_name, False)
         self.worker_ram.setValue(self.presets.planning.get(self.current_name, 8))
-        self.worker_ram.setToolTip('Estimated memory one Frame Server worker needs. Render a typical shot with one worker, note its highest memory use in Task Manager, and enter it here to allow more workers.')
+        self.worker_ram.setToolTip('Estimated memory one Frame Server worker needs. Render a typical shot with one worker, note its highest memory use in Task Manager, and enter it here to allow more workers. Too low allows too many workers; too high allows fewer workers.')
         self.review_title = QtWidgets.QLabel('Pending changes')
         home_layout.addWidget(self.review_title)
-        self.review = QtWidgets.QPlainTextEdit()
-        self.review.setReadOnly(True)
+        self.review = changes_table({}, {})
         self.review.setToolTip('Pending changes: current value to proposed value.')
         home_layout.addWidget(self.review, 1)
         current = self.control.current()
@@ -120,16 +154,24 @@ class AssistantPanel(QtWidgets.QDialog):
                 if spec.kind in ('int', 'float'):
                     maximum_label = QtWidgets.QLabel()
                     line.addWidget(maximum_label); self.max_labels[spec.key] = maximum_label
+                note = QtWidgets.QLabel()
+                note.setTextFormat(QtCore.Qt.PlainText)
+                line.addWidget(note)
+                self.field_notes[spec.key] = note
                 self.current_labels[spec.key] = current_label
                 form.addRow(label, wrap)
                 self.fields[spec.key] = field
                 self._set_value(spec.key, current[spec.key])
+            if group == 'GPU':
+                self.gpu_note = QtWidgets.QLabel()
+                self.gpu_note.setWordWrap(True)
+                form.addRow(self.gpu_note)
             if group == 'Frame Server':
                 label = QtWidgets.QLabel('RAM per worker (GiB, estimate)')
                 label.setToolTip(self.worker_ram.toolTip())
                 form.addRow(label, self.worker_ram)
             if group in ('Cache', 'Frame Server'):
-                form.addRow(self._button('Open Nuke Preferences…', 'Close this preview and edit the native controls.', self._native_preferences))
+                form.addRow(self._button('Open Nuke Preferences…', 'Close this preview and edit Nuke Preferences.', self._native_preferences))
             if group == 'Cache':
                 self.cache_note = QtWidgets.QLabel()
                 self.cache_note.setWordWrap(True)
@@ -149,6 +191,10 @@ class AssistantPanel(QtWidgets.QDialog):
         for button in (self.restore_button, self.apply_button, self.ok_button, self.cancel_button):
             footer.addWidget(button)
         layout.addLayout(footer)
+        self.block_explanation = QtWidgets.QLabel()
+        self.block_explanation.setTextFormat(QtCore.Qt.PlainText)
+        self.block_explanation.setWordWrap(True)
+        layout.addWidget(self.block_explanation)
         self._refresh_hardware()
         self._put(current)
         self._remember_preset()
@@ -191,7 +237,9 @@ class AssistantPanel(QtWidgets.QDialog):
 
     def _make_field(self, spec):
         if spec.kind == 'enum':
-            field = QtWidgets.QComboBox(); field.addItems(self.control.devices())
+            field = ElidedComboBox(); field.addItems(self.control.devices())
+            for index in range(field.count()):
+                field.setItemData(index, field.itemText(index), QtCore.Qt.ToolTipRole)
             field.currentTextChanged.connect(lambda text, key=spec.key: self._edited(key))
         elif spec.kind == 'bool':
             field = QtWidgets.QCheckBox()
@@ -265,6 +313,11 @@ class AssistantPanel(QtWidgets.QDialog):
                       gpu=device or 'Unknown', vram=memory(gpu_vram(device, hw)),
                       disk=memory(hw.get('disk', {}).get('free_gb')))
         for key, value in labels.items(): self.hardware_labels[key].setText(value)
+        if hasattr(self, 'gpu_note'):
+            self.gpu_note.setText('No memory information for this GPU; GPU cache limits are not changed.'
+                                  if gpu_vram(device, hw) is None else '')
+        if 'gpu' in self.fields:
+            self.fields['gpu'].setToolTip(self._values().get('gpu', '') + '\n' + BY_KEY['gpu'].help)
         self.hardware_labels['ram'].setToolTip('Usable RAM reported by the OS; may be lower than installed module capacity.')
         self.hardware_labels['vram'].setToolTip('Dedicated memory matched to the selected device. Shared system RAM is not VRAM.')
         self.summary.setToolTip('\n'.join(hw.get('warnings', [])) or 'Display rounded; calculations use full detected precision.')
@@ -327,13 +380,18 @@ class AssistantPanel(QtWidgets.QDialog):
                 field.blockSignals(False)
                 label.setStyleSheet('color: #d99035;' if (combined if key in ('disk_gb', 'paint_disk_gb') else values[key]) > maximum + .0001 else '')
         changed = {k: v for k, v in values.items() if not equivalent(self.control.current().get(k), v)}
-        errors = check_limits(changed, self.control.current(), hw)
-        text = change_summary(self.control.current(), values)
-        from .policy import validate
-        warnings = validate(changed, self.control.current(), hw, self.control.devices())[1]
-        if errors or warnings: text += '\n\n' + '\n'.join(errors + warnings)
-        self.review.setPlainText(text)
-        self.review_title.setText('Pending changes ({}){}'.format(len(changed), ' — blocked: review limits' if errors else ''))
+        errors, warnings = self.control.check(changed, hw)
+        self.review_items = review_messages(errors, warnings)
+        populate_changes(self.review, current, values)
+        self.review_title.setText('Pending changes ({}){}'.format(len(changed), ' — review required' if errors else ''))
+        blocking = review_messages(errors, [])
+        self.block_explanation.setText('\n'.join('⚠ Cannot apply: ' + item['text'] for item in blocking)
+                                       if errors else ('No changes to apply.' if not changed else ''))
+        for key, label in self.field_notes.items():
+            related = [item for item in self.review_items if key in item['fields']]
+            blocked = any(item['severity'] == 'error' for item in related)
+            label.setText(('⚠ Fix' if blocked else '⚠ Review') if related else '')
+            label.setToolTip('\n'.join(item['text'] for item in related))
         self.apply_button.setEnabled(bool(changed) and not errors)
         self.rename_action.setEnabled(self.current_name not in NAMES)
         self.delete_action.setEnabled(self.current_name not in NAMES)
@@ -491,7 +549,7 @@ class AssistantPanel(QtWidgets.QDialog):
             nuke.message('Close the assistant and open Edit > Preferences > Performance.')
             return
         if any(not equivalent(self.control.current().get(k), v) for k, v in self._values().items()):
-            if not nuke.ask('Close without applying staged values and open Nuke Preferences?'):
+            if not nuke.ask('Close without applying these values and open Nuke Preferences?'):
                 return
         self.reject()
         QtCore.QTimer.singleShot(0, item.invoke)
@@ -533,14 +591,10 @@ class AssistantPanel(QtWidgets.QDialog):
                     return
                 errors, warnings = self.control.check(changed, hw, restoring=restoring)
                 if errors: raise ValueError('\n'.join(errors))
-                message = change_summary(current, snapshot)
-                message += '\n\n' + ('Restore these changes?' if restoring else 'Apply and save Nuke settings?')
-                message += '\nOther unsaved Preferences are also saved. Stop background renders first.'
-                if warnings: message += '\n' + '\n'.join(warnings)
                 if restoring:
                     confirmed = confirm_restore(self, current, snapshot, warnings)
                 else:
-                    confirmed = nuke.ask(message)
+                    confirmed = confirm_apply(self, current, snapshot, warnings)
                 if not confirmed: return
                 result = self.control.apply(changed, hw, [], name, warnings_accepted=True, restoring=restoring, backup_restore=backup_restore)
                 current = self.control.current(); self._put(current)
@@ -597,18 +651,28 @@ class AssistantPanel(QtWidgets.QDialog):
             self.closed = True
 
 
-def changes_table(current, target):
+def populate_changes(table, current, target):
     rows = [(spec, current[spec.key], target[spec.key]) for spec in SPECS
-            if spec.key in current and spec.key in target]
-    table = QtWidgets.QTableWidget(len(rows), 3)
-    table.setHorizontalHeaderLabels(['Setting', 'Before', 'After'])
+            if spec.key in current and spec.key in target
+            and not equivalent(current[spec.key], target[spec.key])]
+    table.setRowCount(len(rows))
+    for row, (spec, before, after) in enumerate(rows):
+        for col, value in enumerate((spec.title, format_value(before), format_value(after),
+                                    'Restart Nuke needed' if spec.restart else '')):
+            item = QtWidgets.QTableWidgetItem(value)
+            item.setToolTip(value)
+            table.setItem(row, col, item)
+
+
+def changes_table(current, target):
+    table = QtWidgets.QTableWidget(0, 4)
+    table.setHorizontalHeaderLabels(['Setting', 'Now', 'After', 'Note'])
     table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
     table.verticalHeader().hide()
-    for row, (spec, before, after) in enumerate(rows):
-        for col, value in enumerate((spec.title, format_value(before), format_value(after))):
-            table.setItem(row, col, QtWidgets.QTableWidgetItem(value))
     table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
-    table.resizeColumnsToContents()
+    for column in (1, 2, 3):
+        table.horizontalHeader().setSectionResizeMode(column, QtWidgets.QHeaderView.ResizeToContents)
+    populate_changes(table, current, target)
     return table
 
 
@@ -650,17 +714,49 @@ class RestoreDialog(QtWidgets.QDialog):
         self.note.setText('\n'.join(errors + warnings) or 'A confirmation follows before anything is written.')
 
 
+class ConfirmationDialog(QtWidgets.QDialog):
+    def __init__(self, panel, current, target, warnings, restoring=False, errors=()):
+        super(ConfirmationDialog, self).__init__(panel)
+        self.setWindowTitle('Confirm restore' if restoring else 'Confirm apply')
+        self.resize(900, 620); self.setModal(True); self.setSizeGripEnabled(True)
+        layout = QtWidgets.QVBoxLayout(self)
+        self.table = changes_table(current, target)
+        layout.addWidget(self.table, 1)
+        note = QtWidgets.QLabel('Other unsaved Preferences are also saved. Stop background renders before continuing.')
+        note.setWordWrap(True); layout.addWidget(note)
+        self.items = review_messages(errors, warnings)
+        self.message_labels = []
+        scroll = QtWidgets.QScrollArea(); scroll.setWidgetResizable(True)
+        page = QtWidgets.QWidget(); messages = QtWidgets.QVBoxLayout(page)
+        for index, item in enumerate(self.items):
+            label = QtWidgets.QLabel(('⛔ Cannot apply: ' if item['severity'] == 'error' else '⚠ Review: ') + item['text'])
+            label.setTextFormat(QtCore.Qt.PlainText); label.setWordWrap(True)
+            messages.addWidget(label); label.setVisible(index < 3)
+            self.message_labels.append(label)
+        messages.addStretch(); scroll.setWidget(page); layout.addWidget(scroll, 1)
+        scroll.setVisible(bool(self.items))
+        self.details = QtWidgets.QPushButton('Show details')
+        self.details.setAutoDefault(False); self.details.setCheckable(True)
+        self.details.setVisible(len(self.items) > 3)
+        self.details.toggled.connect(self.show_details); layout.addWidget(self.details)
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        buttons.button(QtWidgets.QDialogButtonBox.Ok).setText('Restore' if restoring else 'Apply')
+        buttons.button(QtWidgets.QDialogButtonBox.Ok).setEnabled(not errors)
+        buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def show_details(self, expanded):
+        for label in self.message_labels[3:]: label.setVisible(expanded)
+        self.details.setText('Hide details' if expanded else 'Show details')
+
+
 def confirm_restore(panel, current, target, warnings):
-    dialog = QtWidgets.QDialog(panel)
-    dialog.setWindowTitle('Confirm restore'); dialog.resize(780, 520); dialog.setModal(True)
-    layout = QtWidgets.QVBoxLayout(dialog)
-    layout.addWidget(changes_table(current, target))
-    text = 'Restore these settings? Other unsaved Preferences are also saved. Stop background renders first.'
-    if warnings: text += '\n\n' + '\n'.join(warnings)
-    note = QtWidgets.QLabel(text); note.setWordWrap(True); layout.addWidget(note)
-    buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
-    buttons.button(QtWidgets.QDialogButtonBox.Ok).setText('Restore')
-    buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject)
-    layout.addWidget(buttons)
+    dialog = ConfirmationDialog(panel, current, target, warnings, restoring=True)
+    result = dialog.exec_() if hasattr(dialog, 'exec_') else dialog.exec()
+    return result == QtWidgets.QDialog.Accepted
+
+
+def confirm_apply(panel, current, target, warnings):
+    dialog = ConfirmationDialog(panel, current, target, warnings)
     result = dialog.exec_() if hasattr(dialog, 'exec_') else dialog.exec()
     return result == QtWidgets.QDialog.Accepted

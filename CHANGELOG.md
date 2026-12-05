@@ -1,4 +1,13 @@
-# 0.6.1-preview
+# Changelog
+
+## 0.6.2-preview — UI clarity pass
+
+- Plain-language limit messages, field explanations and clearer tooltips.
+- Pending changes and Apply/Restore confirmations use tables; related warnings are grouped with expandable details.
+- Long GPU names shorten visually, with full tooltips; unknown memory is explained.
+- Safety calculations and storage behavior unchanged.
+
+## 0.6.1-preview
 
 - Fixed install download links to main and updated compatibility wording with the author’s Nuke 17.1 smoke test.
 

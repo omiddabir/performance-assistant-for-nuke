@@ -88,7 +88,7 @@ class Native15SaveTests(unittest.TestCase):
                 self.assertEqual(nuke.prefs._knobs['TimelineDiskCacheLimit'].value(), 10)
                 errors, warnings = fresh.check(fresh.state['previous'], h, restoring=True)
                 self.assertFalse(errors)
-                self.assertTrue(any('147.20 GiB requested / 128.00 GiB available' in w for w in warnings))
+                self.assertTrue(any('147.20 GiB, but this computer has 128.00 GiB' in w for w in warnings))
                 with self.assertRaisesRegex(ValueError, 'Review warnings before applying'):
                     fresh.apply(fresh.state['previous'], h, [], 'Shared', restoring=True)
                 self.assertEqual(fresh.current()['comp_pct'], 42)
