@@ -1,6 +1,6 @@
 """Explicit ApplicationSettings adapter and recoverable cross-store writes.
 
-Worker key confirmed in Nuke 15.1v2's FnNsFrameServer.workerCount source.
+Worker key confirmed against the host's FnNsFrameServer.workerCount source.
 Other builds require the same installed source evidence; no guessed keys.
 """
 import inspect

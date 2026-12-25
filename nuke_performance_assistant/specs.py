@@ -67,7 +67,7 @@ BY_KEY = {s.key: s for s in SPECS}
 NUMERIC_CLASSES = {'Int_Knob', 'Unsigned_Knob', 'Double_Knob', 'Scale_Knob', 'Array_Knob'}
 
 
-# Exact internal identifiers observed in a native Nuke 15.1v2 dump.
+# Exact internal identifiers observed in the native preference schema.
 # Labels in Preferences may be rewritten by its UI and are not authoritative.
 NATIVE_NAMES = {
     'frame_timeout': ('FrameServerRenderTimeout',),

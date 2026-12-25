@@ -82,8 +82,8 @@
       "name": "worker"
     }
   },
-  "native_preferences_file": "<home>/.nuke/preferences17.1.nk",
-  "nuke": "17.1",
+  "native_preferences_file": "<home>/.nuke/preferences<version>.nk",
+  "nuke": "<version>",
   "playback_mapping_evidence": {
     "api": [],
     "qt_numeric_cache_settings": [],

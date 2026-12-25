@@ -25,7 +25,7 @@ class Controller:
     def __init__(self, nuke):
         self.nuke = nuke
         if not 13 <= nuke.NUKE_VERSION_MAJOR <= 17:
-            raise RuntimeError('This preview targets Nuke 13–17. New major versions need compatibility review.')
+            raise RuntimeError('This Nuke version is outside the compatibility checks for this build.')
         self.prefs = nuke.toNode('preferences')
         if self.prefs is None:
             raise RuntimeError('Nuke Preferences are not available in this session.')
@@ -42,10 +42,10 @@ class Controller:
             self.mapping['workers'] = ('frameserver/workercount', self.worker_setting)
             self.unavailable.pop('workers', None)
         self.thread_supported = env_has(nuke, 'threads')
-        # Foundry ID 483961: 13.0v10 fixed unreliable thread limits.
+        # Foundry ID 483961: guard against unreliable thread limits in older builds.
         if (nuke.NUKE_VERSION_MAJOR, nuke.NUKE_VERSION_MINOR) == (13, 0) and nuke.NUKE_VERSION_RELEASE < 10:
             self.thread_supported = False
-            self.unavailable['threads'] = 'Nuke 13.0 before v10 has a documented thread-limit bug (483961). Upgrade maintenance release.'
+            self.unavailable['threads'] = 'This Nuke build has a documented thread-limit bug (483961). Upgrade to a supported build.'
         elif not self.thread_supported:
             self.unavailable['threads'] = 'No compute-thread control exposed by this build.'
         self.initial = self.current()

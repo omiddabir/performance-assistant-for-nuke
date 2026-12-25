@@ -93,8 +93,8 @@ PYTHONPATH=/tmp/npa-qt python -m unittest discover -s tests -v
 
 The production code, core tests and sweeps use the standard library. PySide6 is only
 needed for the existing offscreen Qt tests. The recorded Qt run uses PySide6 6.8.3.
-PySide2 / Nuke 15 UI execution was not tested. Nuke APIs are simulated; this is not a
-native Nuke runtime test. The Nuke 15 round-trip uses its observed knob schema.
+PySide2 UI execution was not tested. Nuke APIs are simulated; this is not a
+native Nuke runtime test. The preferences round-trip uses its observed knob schema.
 
 ## Final test result
 
