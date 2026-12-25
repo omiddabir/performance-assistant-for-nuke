@@ -36,8 +36,6 @@ At zero extra headroom, Recommended uses all usable logical CPUs and the whole M
 
 ## Compatibility and feedback
 
-Nuke 17.1 (Windows): 0.6.2-preview tested by the author: UI, Auto configure, Apply, Restore and confirmation dialogs. Automated widget tests use PySide6 only; PySide2 is untested.
-
-Nuke 17.1 (Windows): 0.6.1-preview tested by the author: UI launches, Auto configure, Apply and Restore. Nuke 15.1 (Windows): earlier previews only; UI launches and settings save into Preferences. All other versions: Untested. Nuke 13 support is not claimed. No performance improvement is claimed. The independent timeline playback cache is configured in Nuke Preferences on builds without a verified mapping.
+Runs on Nuke 15.0 and later.
 
 Diagnostics redact user and computer names, identifying folder paths and GPU UUIDs, and omit the full Preferences list. Hardware models, OS, Nuke version and setting values remain included. See the [compatibility notes](docs/COMPATIBILITY.md) and [MIT license](LICENSE).

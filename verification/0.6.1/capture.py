@@ -12,6 +12,7 @@ from PySide6 import QtWidgets
 from test_core import FakeNuke, Knob
 from test_native15 import fixture
 from nuke_performance_assistant.storage import Store
+from nuke_performance_assistant.backend import version_key
 
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 app.setStyle('Fusion')
@@ -26,7 +27,7 @@ with tempfile.TemporaryDirectory() as temp:
               logical_cpus=32, ram_gb=128., available_gb=100., warnings=[],
               gpus=[dict(name=nuke.prefs._knobs['selectedGPUDeviceIndex'].value(), vram_gb=24.)],
               disk=dict(free_gb=500.,total_gb=1000.))
-    store = Store(temp,'17.1'); store.folder.mkdir(parents=True)
+    store = Store(temp,version_key(nuke)); store.folder.mkdir(parents=True)
     (store.folder / 'presets.json').write_text(json.dumps(dict(schema=1,selected='Comp focused',presets={
         'Shared':dict(threads=16), 'Comp focused':dict(threads=30), 'User preset':dict(threads=20)})))
     with patch.dict(os.environ,{'NPA_NUKE_DIR':temp}), patch.dict(sys.modules,{'nuke':nuke}):

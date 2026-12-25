@@ -1,4 +1,4 @@
-"""Names/classes/labels from a native Nuke 15.1v2 diagnostic.
+"""Names/classes/labels from a native Nuke diagnostic.
 Numeric values below are synthetic fixtures, not measured user values.
 """
 import unittest
